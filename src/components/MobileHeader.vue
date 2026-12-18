@@ -1,62 +1,87 @@
 <script setup lang="ts">
-import { useRoute } from 'vue-router'
-import { ChevronRight, Terminal } from 'lucide-vue-next'
+import { computed } from 'vue'
+import { useRouter } from 'vue-router'
+import { Battery, ChevronDown, Terminal, X } from 'lucide-vue-next'
 import BrandMark from './BrandMark.vue'
 import { useConnectionStore } from '@/stores/connection'
 import { useSettingsStore } from '@/stores/settings'
-import { usePlatformStore } from '@/stores/platform'
 
-const route = useRoute()
+const router = useRouter()
 const connection = useConnectionStore()
 const settings = useSettingsStore()
-const platform = usePlatformStore()
 
-const pageName = () => {
-  if (route.name === 'files') return settings.t('nav.files')
-  if (route.name === 'settings') return settings.t('nav.settings')
-  if (route.name === 'flash') return settings.t('flash.title')
-  return settings.t('nav.home')
+const isConnecting = computed(() => connection.status === 'connecting' && !connection.isConnected)
+
+const pillLabel = computed(() => {
+  if (connection.isConnected) {
+    const hw = connection.device?.target || connection.portLabel || settings.t('common.online')
+    return hw.replace(/^BLE · /, '')
+  }
+  if (isConnecting.value) {
+    return settings.t('common.connecting')
+  }
+  return settings.t('connect.tapToConnect')
+})
+
+const batteryPercent = computed(() => connection.battery?.percent ?? null)
+
+function openQuickConnect() {
+  connection.quickConnectOpen = true
 }
 
-const statusLabel = () => {
-  if (connection.isConnected) return settings.t('common.online')
-  if (connection.status === 'connecting') return settings.t('common.connecting')
-  return settings.t('common.offline')
+function openTerminal() {
+  void router.push('/terminal')
 }
 </script>
 
 <template>
   <header class="mobile-header">
-    <RouterLink to="/" replace class="mobile-brand">
-      <BrandMark :size="22" />
-      <span class="mobile-brand__title">{{ pageName() }}</span>
-    </RouterLink>
-
-    <div class="mobile-header__actions">
-      <RouterLink
-        v-if="connection.isConnected"
-        to="/terminal"
-        class="status-chip"
-        :title="settings.t('nav.terminal')"
-      >
-        <span class="status-dot status-dot--online" />
-        <span>{{ statusLabel() }}</span>
-        <ChevronRight :size="13" />
-      </RouterLink>
-      <span v-else class="status-chip">
-        <span class="status-dot" />
-        <span>{{ statusLabel() }}</span>
+    <button
+      class="device-pill"
+      :class="{
+        'device-pill--online': connection.isConnected,
+        'device-pill--busy': isConnecting,
+      }"
+      @click="openQuickConnect"
+    >
+      <BrandMark :size="20" class="device-pill__brand" />
+      <span
+        class="status-dot"
+        :class="
+          connection.isConnected
+            ? 'status-dot--online'
+            : isConnecting
+              ? 'status-dot--busy status-dot--pulse'
+              : ''
+        "
+      />
+      <span class="device-pill__label truncate">{{ pillLabel }}</span>
+      <span v-if="connection.isConnected && batteryPercent !== null" class="device-pill__batt mono">
+        <Battery :size="12" />
+        {{ batteryPercent }}%
       </span>
+      <ChevronDown :size="14" class="device-pill__chev" />
+    </button>
+
+    <div class="mobile-header__right">
       <button
-        v-if="connection.isConnected"
+        v-if="isConnecting"
+        class="btn btn--outline btn--sm"
+        @click="connection.cancelConnect()"
+      >
+        <X :size="14" />
+        {{ settings.t('connect.cancelConnect') }}
+      </button>
+
+      <button
         class="icon-btn icon-btn--bordered"
         :aria-label="settings.t('nav.terminal')"
-        @click="$router.push('/terminal')"
+        :title="settings.t('nav.terminal')"
+        @click="openTerminal"
       >
-        <Terminal :size="15" />
+        <Terminal :size="17" />
       </button>
     </div>
-    <span class="mobile-header__platform">{{ platform.osLabel }}</span>
   </header>
 </template>
 
@@ -69,55 +94,64 @@ const statusLabel = () => {
   z-index: 40;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   height: calc(var(--header-height) + env(safe-area-inset-top));
-  padding: env(safe-area-inset-top) 14px 0;
+  padding: env(safe-area-inset-top) 12px 0;
   background: var(--bg-deep);
   border-bottom: 1px solid var(--border);
 }
 
-.mobile-brand {
-  display: flex;
+.device-pill {
+  display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
   min-width: 0;
+  max-width: calc(100% - 60px);
+  min-height: 40px;
+  padding: 0 10px 0 8px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--text-soft);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.device-pill--online {
+  border-color: var(--border-accent);
   color: var(--text);
 }
 
-.mobile-brand__title {
-  font-size: 14px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.device-pill__brand,
+.device-pill__chev {
+  flex: none;
 }
 
-.mobile-header__actions {
+.device-pill__chev {
+  color: var(--muted);
+}
+
+.device-pill__label {
+  min-width: 0;
+}
+
+.device-pill__batt {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex: none;
+  padding: 1px 5px;
+  border-radius: var(--radius-xs);
+  background: var(--panel-strong);
+  font-size: 11px;
+  color: var(--success);
+}
+
+.mobile-header__right {
   display: flex;
   align-items: center;
   gap: 6px;
   margin-left: auto;
-}
-
-.status-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 26px;
-  padding: 0 8px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border);
-  color: var(--muted);
-  font-size: 12px;
-  font-weight: 500;
-}
-
-.status-chip:hover {
-  color: var(--text);
-}
-
-.mobile-header__platform {
-  display: none;
+  flex: none;
 }
 </style>

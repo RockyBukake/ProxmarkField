@@ -4,9 +4,23 @@ import { en, type TranslationKey } from '@/i18n/en'
 import { zh } from '@/i18n/zh'
 import { DEFAULT_TCP_PORT } from '@/utils/tcp'
 
-export type ThemeName = 'abyss' | 'midnight' | 'carbon' | 'nebula'
+export type ThemeName = 'abyss' | 'midnight' | 'carbon' | 'nebula' | 'daylight'
 export type LocalePreference = 'system' | 'en' | 'zh'
 export type SupportedLocale = 'en' | 'zh'
+
+export interface LastDevice {
+  transport: 'ble' | 'usb' | 'spp' | 'tcp'
+  id: string
+  name: string
+  host?: string
+  port?: number
+}
+
+export interface SavedTcpEndpoint {
+  host: string
+  port: number
+  label?: string
+}
 
 const dictionaries: Record<SupportedLocale, Record<TranslationKey, string>> = { en, zh }
 
@@ -16,6 +30,13 @@ const LOCALE_KEY = 'pm3-studio.locale'
 const CONN_KEY = 'pm3-studio.connection'
 const BLE_KEY = 'pm3-studio.ble'
 const TCP_KEY = 'pm3-studio.tcp'
+const TCP_LIST_KEY = 'pm3-field.tcp-endpoints'
+const LAST_DEVICE_KEY = 'pm3-field.last-device'
+const TERM_HISTORY_KEY = 'pm3-field.terminal-history'
+const AUTH_ACK_KEY = 'pm3-field.auth-ack'
+const ENGAGEMENT_KEY = 'pm3-field.active-engagement'
+
+const MAX_TERMINAL_HISTORY = 200
 
 function detectSystemLocale(): SupportedLocale {
   if (typeof navigator === 'undefined') return 'en'
@@ -67,7 +88,7 @@ export const useSettingsStore = defineStore('settings', () => {
   const systemLocale = ref<SupportedLocale>(detectSystemLocale())
   const localePreference = ref<LocalePreference>('system')
   const theme = ref<ThemeName>('abyss')
-  const preferredTransport = ref<'usb' | 'ble' | 'spp'>('usb')
+  const preferredTransport = ref<'usb' | 'ble' | 'spp'>('ble')
   const autoReconnect = ref(true)
   const bleService = ref(DEFAULT_BLE_SERVICE)
   const bleRx = ref(DEFAULT_BLE_RX)
@@ -76,6 +97,12 @@ export const useSettingsStore = defineStore('settings', () => {
   const tcpPort = ref(DEFAULT_TCP_PORT)
   const tcpRemember = ref(true)
 
+  const lastDevice = ref<LastDevice | null>(null)
+  const savedTcpEndpoints = ref<SavedTcpEndpoint[]>([])
+  const terminalHistory = ref<string[]>([])
+  const authorizationAcknowledged = ref(false)
+  const activeEngagement = ref('')
+
   const resolvedLocale = computed<SupportedLocale>(() =>
     localePreference.value === 'system' ? systemLocale.value : localePreference.value,
   )
@@ -83,18 +110,24 @@ export const useSettingsStore = defineStore('settings', () => {
 
   function hydrate() {
     const storedTheme = readStorage(THEME_KEY) as ThemeName | null
-    if (storedTheme === 'abyss' || storedTheme === 'midnight' || storedTheme === 'carbon' || storedTheme === 'nebula') {
+    if (
+      storedTheme === 'abyss' ||
+      storedTheme === 'midnight' ||
+      storedTheme === 'carbon' ||
+      storedTheme === 'nebula' ||
+      storedTheme === 'daylight'
+    ) {
       theme.value = storedTheme
     } else {
-      // Preserve an explicit legacy choice, but migrate the old default
-      // (midnight) to the new blue default.
       const legacy = readStorage(LEGACY_THEME_KEY)
       theme.value = legacy === 'carbon' || legacy === 'nebula' ? legacy : 'abyss'
     }
+
     const storedLocale = readStorage(LOCALE_KEY) as LocalePreference | null
     if (storedLocale === 'system' || storedLocale === 'en' || storedLocale === 'zh') {
       localePreference.value = storedLocale
     }
+
     const storedConnection = readStorage(CONN_KEY)
     if (storedConnection) {
       try {
@@ -107,6 +140,7 @@ export const useSettingsStore = defineStore('settings', () => {
         /* ignore malformed preferences */
       }
     }
+
     const storedBle = readStorage(BLE_KEY)
     if (storedBle) {
       try {
@@ -118,6 +152,7 @@ export const useSettingsStore = defineStore('settings', () => {
         /* ignore malformed preferences */
       }
     }
+
     const storedTcp = readStorage(TCP_KEY)
     if (storedTcp) {
       try {
@@ -130,6 +165,61 @@ export const useSettingsStore = defineStore('settings', () => {
         /* ignore malformed preferences */
       }
     }
+
+    const storedTcpList = readStorage(TCP_LIST_KEY)
+    if (storedTcpList) {
+      try {
+        const parsed = JSON.parse(storedTcpList)
+        if (Array.isArray(parsed)) {
+          savedTcpEndpoints.value = parsed.filter(
+            (item): item is SavedTcpEndpoint =>
+              Boolean(item && typeof item.host === 'string' && Number.isInteger(item.port)),
+          )
+        }
+      } catch {
+        /* ignore */
+      }
+    } else if (tcpHost.value) {
+      savedTcpEndpoints.value = [{ host: tcpHost.value, port: tcpPort.value }]
+    }
+
+    const storedLastDevice = readStorage(LAST_DEVICE_KEY)
+    if (storedLastDevice) {
+      try {
+        const parsed = JSON.parse(storedLastDevice)
+        if (
+          parsed &&
+          (parsed.transport === 'ble' ||
+            parsed.transport === 'usb' ||
+            parsed.transport === 'spp' ||
+            parsed.transport === 'tcp') &&
+          typeof parsed.id === 'string' &&
+          typeof parsed.name === 'string'
+        ) {
+          lastDevice.value = parsed
+        }
+      } catch {
+        /* ignore */
+      }
+    }
+
+    const storedHistory = readStorage(TERM_HISTORY_KEY)
+    if (storedHistory) {
+      try {
+        const parsed = JSON.parse(storedHistory)
+        if (Array.isArray(parsed)) {
+          terminalHistory.value = parsed
+            .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+            .slice(-MAX_TERMINAL_HISTORY)
+        }
+      } catch {
+        /* ignore */
+      }
+    }
+
+    authorizationAcknowledged.value = readStorage(AUTH_ACK_KEY) === 'true'
+    activeEngagement.value = readStorage(ENGAGEMENT_KEY) ?? ''
+
     applyTheme()
     applyLanguage()
   }
@@ -137,15 +227,19 @@ export const useSettingsStore = defineStore('settings', () => {
   function applyTheme() {
     if (typeof document === 'undefined') return
     document.documentElement.dataset.theme = theme.value
-    document.documentElement.classList.add('dark')
+    const isLight = theme.value === 'daylight'
+    document.documentElement.classList.toggle('dark', !isLight)
     const colors: Record<ThemeName, string> = {
       abyss: '#0f1012',
       midnight: '#0e0e14',
       carbon: '#121110',
       nebula: '#0e1211',
+      daylight: '#f4f6f8',
     }
     const meta = document.querySelector('meta[name="theme-color"]')
     if (meta) meta.setAttribute('content', colors[theme.value])
+    const scheme = document.querySelector('meta[name="color-scheme"]')
+    if (scheme) scheme.setAttribute('content', isLight ? 'light' : 'dark')
   }
 
   function applyLanguage() {
@@ -204,11 +298,31 @@ export const useSettingsStore = defineStore('settings', () => {
     }
   }
 
-  function setTcpEndpoint(host: string, port: number, remember = tcpRemember.value) {
+  function setTcpEndpoint(host: string, port: number, remember = tcpRemember.value, label?: string) {
     tcpHost.value = host.trim()
     tcpPort.value = port
     tcpRemember.value = remember
     persistTcpEndpoint()
+    if (remember && tcpHost.value) {
+      addSavedTcpEndpoint({ host: tcpHost.value, port, label })
+    }
+  }
+
+  function addSavedTcpEndpoint(endpoint: SavedTcpEndpoint) {
+    const cleanHost = endpoint.host.trim()
+    if (!cleanHost) return
+    const next = savedTcpEndpoints.value.filter(
+      (item) => !(item.host.toLowerCase() === cleanHost.toLowerCase() && item.port === endpoint.port),
+    )
+    savedTcpEndpoints.value = [{ host: cleanHost, port: endpoint.port, label: endpoint.label?.trim() || undefined }, ...next].slice(0, 8)
+    writeStorage(TCP_LIST_KEY, JSON.stringify(savedTcpEndpoints.value))
+  }
+
+  function removeSavedTcpEndpoint(host: string, port: number) {
+    savedTcpEndpoints.value = savedTcpEndpoints.value.filter(
+      (item) => !(item.host.toLowerCase() === host.toLowerCase() && item.port === port),
+    )
+    writeStorage(TCP_LIST_KEY, JSON.stringify(savedTcpEndpoints.value))
   }
 
   function setTcpRemember(value: boolean) {
@@ -223,13 +337,48 @@ export const useSettingsStore = defineStore('settings', () => {
     removeStorage(TCP_KEY)
   }
 
+  function setLastDevice(device: LastDevice | null) {
+    lastDevice.value = device
+    if (device) writeStorage(LAST_DEVICE_KEY, JSON.stringify(device))
+    else removeStorage(LAST_DEVICE_KEY)
+  }
+
+  function pushTerminalHistory(command: string) {
+    const trimmed = command.trim()
+    if (!trimmed) return
+    terminalHistory.value = [
+      ...terminalHistory.value.filter((entry) => entry !== trimmed),
+      trimmed,
+    ].slice(-MAX_TERMINAL_HISTORY)
+    writeStorage(TERM_HISTORY_KEY, JSON.stringify(terminalHistory.value))
+  }
+
+  function setAuthorizationAcknowledged(value: boolean) {
+    authorizationAcknowledged.value = value
+    if (value) writeStorage(AUTH_ACK_KEY, 'true')
+    else removeStorage(AUTH_ACK_KEY)
+  }
+
+  function setActiveEngagement(value: string) {
+    activeEngagement.value = value.trim()
+    if (activeEngagement.value) writeStorage(ENGAGEMENT_KEY, activeEngagement.value)
+    else removeStorage(ENGAGEMENT_KEY)
+  }
+
   function reset() {
     setTheme('abyss')
     setLocale('system')
-    setPreferredTransport('usb')
+    setPreferredTransport('ble')
     setAutoReconnect(true)
     resetBleUuids()
     forgetTcpEndpoint()
+    savedTcpEndpoints.value = []
+    removeStorage(TCP_LIST_KEY)
+    setLastDevice(null)
+    terminalHistory.value = []
+    removeStorage(TERM_HISTORY_KEY)
+    setAuthorizationAcknowledged(false)
+    setActiveEngagement('')
   }
 
   function listenForSystemLocale() {
@@ -270,6 +419,11 @@ export const useSettingsStore = defineStore('settings', () => {
     tcpHost,
     tcpPort,
     tcpRemember,
+    lastDevice,
+    savedTcpEndpoints,
+    terminalHistory,
+    authorizationAcknowledged,
+    activeEngagement,
     hydrate,
     applyTheme,
     applyLanguage,
@@ -280,8 +434,14 @@ export const useSettingsStore = defineStore('settings', () => {
     setBleUuids,
     resetBleUuids,
     setTcpEndpoint,
+    addSavedTcpEndpoint,
+    removeSavedTcpEndpoint,
     setTcpRemember,
     forgetTcpEndpoint,
+    setLastDevice,
+    pushTerminalHistory,
+    setAuthorizationAcknowledged,
+    setActiveEngagement,
     reset,
     listenForSystemLocale,
     t,

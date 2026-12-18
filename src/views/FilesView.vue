@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import {
@@ -9,6 +10,7 @@ import {
   Check,
   ChevronRight,
   Copy,
+  CreditCard,
   Eye,
   File,
   FileArchive,
@@ -38,6 +40,7 @@ import {
   X,
 } from 'lucide-vue-next'
 import Modal from '@/components/Modal.vue'
+import DumpInspectorModal from '@/components/DumpInspectorModal.vue'
 import { useFilesStore } from '@/stores/files'
 import { usePlatformStore } from '@/stores/platform'
 import { useSettingsStore } from '@/stores/settings'
@@ -65,6 +68,7 @@ import {
 } from '@/services/backend'
 import { copyText, errorMessage, formatBytes, formatDate, shortPath } from '@/utils/format'
 
+const router = useRouter()
 const files = useFilesStore()
 const platform = usePlatformStore()
 const settings = useSettingsStore()
@@ -103,6 +107,12 @@ const shareSupported = computed(() => platform.info.capabilities.share)
 const isRealApp = isTauri
 const importInput = ref<HTMLInputElement | null>(null)
 const importBusy = ref(false)
+const importConflictOpen = ref(false)
+const importConflictNames = ref('')
+let importConflictResolver: ((overwrite: boolean) => void) | null = null
+const inspectOpen = ref(false)
+const inspectFilePath = ref('')
+const inspectFileName = ref('')
 const moreOpen = ref(false)
 const exportOpen = ref(false)
 const exportBusy = ref(false)
@@ -246,12 +256,16 @@ function closeMenu() {
   menu.value = null
 }
 
-function menuAction(action: 'view' | 'share' | 'reveal' | 'move' | 'delete') {
+function menuAction(action: 'view' | 'inspect' | 'share' | 'reveal' | 'move' | 'delete') {
   const entry = menu.value?.entry
   closeMenu()
   if (!entry) return
   if (action === 'view') void openViewer(entry)
-  else if (action === 'share') void shareEntry(entry)
+  else if (action === 'inspect') {
+    inspectFilePath.value = entry.path
+    inspectFileName.value = entry.name
+    inspectOpen.value = true
+  } else if (action === 'share') void shareEntry(entry)
   else if (action === 'reveal') void revealEntry(entry)
   else if (action === 'move') void openMove(entry)
   else if (action === 'delete') openDelete(entry)
@@ -416,6 +430,21 @@ function fileToBase64(file: File): Promise<string> {
   })
 }
 
+function askImportOverwrite(names: string[]): Promise<boolean> {
+  importConflictNames.value = names.join(', ')
+  importConflictOpen.value = true
+  return new Promise<boolean>((resolve) => {
+    importConflictResolver = resolve
+  })
+}
+
+function resolveImportConflict(overwrite: boolean) {
+  importConflictOpen.value = false
+  const done = importConflictResolver
+  importConflictResolver = null
+  done?.(overwrite)
+}
+
 async function onImportChange(event: Event) {
   const input = event.target as HTMLInputElement
   const selectedFiles = [...(input.files ?? [])]
@@ -427,9 +456,7 @@ async function onImportChange(event: Event) {
     const conflicts = selectedFiles.filter((file) => existing.has(file.name.toLowerCase()))
     let overwrite = false
     if (conflicts.length) {
-      overwrite = window.confirm(
-        settings.t('files.importConflict', { names: conflicts.map((file) => file.name).join(', ') }),
-      )
+      overwrite = await askImportOverwrite(conflicts.map((file) => file.name))
       if (!overwrite) {
         const keep = selectedFiles.filter((file) => !existing.has(file.name.toLowerCase()))
         if (!keep.length) return
@@ -616,6 +643,10 @@ onUnmounted(() => {
   <div class="page files-page">
     <header class="page-head">
       <div>
+        <button class="back-cards-link" @click="router.push('/cards')">
+          <ArrowLeft :size="14" />
+          {{ settings.t('files.backToCards') }}
+        </button>
         <h1 class="page-title">{{ settings.t('files.title') }}</h1>
         <p class="page-subtitle">{{ settings.t('files.subtitle') }}</p>
       </div>
@@ -833,6 +864,14 @@ onUnmounted(() => {
           <button class="context-menu__item" @click="menuAction('view')">
             <Eye :size="15" />
             {{ settings.t('files.view') }}
+          </button>
+          <button
+            v-if="!menu.entry.isDir && menu.entry.extension === 'json'"
+            class="context-menu__item"
+            @click="menuAction('inspect')"
+          >
+            <CreditCard :size="15" />
+            {{ settings.t('files.inspectCard') }}
           </button>
           <button v-if="shareSupported" class="context-menu__item" @click="menuAction('share')">
             <Share2 :size="15" />
@@ -1127,6 +1166,31 @@ onUnmounted(() => {
         </button>
       </template>
     </Modal>
+
+    <Modal
+      :open="importConflictOpen"
+      :title="settings.t('files.importConfirmTitle')"
+      @close="resolveImportConflict(false)"
+    >
+      <p class="import-conflict-copy">
+        {{ settings.t('files.importConflict', { names: importConflictNames }) }}
+      </p>
+      <template #foot>
+        <button class="btn btn--outline" @click="resolveImportConflict(false)">
+          {{ settings.t('common.cancel') }}
+        </button>
+        <button class="btn btn--primary" @click="resolveImportConflict(true)">
+          {{ settings.t('common.confirm') }}
+        </button>
+      </template>
+    </Modal>
+
+    <DumpInspectorModal
+      :open="inspectOpen"
+      :file-path="inspectFilePath"
+      :file-name="inspectFileName"
+      @close="inspectOpen = false"
+    />
   </div>
 </template>
 
@@ -1522,6 +1586,34 @@ onUnmounted(() => {
   width: 26px;
   height: 26px;
   border-radius: var(--radius-xs);
+}
+
+.back-cards-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-bottom: 8px;
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.back-cards-link:hover {
+  color: var(--text);
+}
+
+.import-conflict-copy {
+  white-space: pre-wrap;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-soft);
+}
+
+@media (max-width: 860px) {
+  .row-action {
+    min-width: 44px;
+    min-height: 44px;
+  }
 }
 
 .file-skeletons {

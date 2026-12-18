@@ -1,17 +1,25 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useRoute } from 'vue-router'
-import { FolderOpen, Home, Settings } from 'lucide-vue-next'
+import { Cpu, CreditCard, Radio, Wrench } from 'lucide-vue-next'
 import { useSettingsStore } from '@/stores/settings'
 
 const route = useRoute()
 const settings = useSettingsStore()
 
 const items = computed(() => [
-  { name: 'home', to: '/', label: settings.t('nav.home'), icon: Home },
-  { name: 'files', to: '/files', label: settings.t('nav.files'), icon: FolderOpen },
-  { name: 'settings', to: '/settings', label: settings.t('nav.settings'), icon: Settings },
+  { name: 'scan', to: '/', label: settings.t('nav.scan'), icon: Radio },
+  { name: 'cards', to: '/cards', label: settings.t('nav.cards'), icon: CreditCard },
+  { name: 'tools', to: '/tools', label: settings.t('nav.tools'), icon: Wrench },
+  { name: 'device', to: '/device', label: settings.t('nav.device'), icon: Cpu },
 ])
+
+function isActive(name: string) {
+  if (route.name === name) return true
+  if (name === 'cards' && route.name === 'files') return true
+  if (name === 'device' && route.name === 'flash') return true
+  return false
+}
 </script>
 
 <template>
@@ -23,9 +31,9 @@ const items = computed(() => [
         :to="item.to"
         replace
         class="tab"
-        :class="{ 'tab--active': route.name === item.name }"
+        :class="{ 'tab--active': isActive(item.name) }"
       >
-        <component :is="item.icon" :size="19" :stroke-width="1.8" class="tab__icon" />
+        <component :is="item.icon" :size="20" :stroke-width="1.8" class="tab__icon" />
         <span class="tab__label">{{ item.label }}</span>
       </RouterLink>
     </div>
@@ -57,6 +65,7 @@ const items = computed(() => [
   align-items: center;
   justify-content: center;
   gap: 3px;
+  min-height: 48px;
   color: var(--faint);
   transition: color var(--transition);
   -webkit-tap-highlight-color: transparent;
@@ -67,7 +76,7 @@ const items = computed(() => [
 }
 
 .tab__label {
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 500;
   letter-spacing: 0.01em;
 }

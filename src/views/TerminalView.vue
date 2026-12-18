@@ -1,11 +1,10 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, nextTick, onActivated, onMounted, onUnmounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import {
   ArrowLeft,
-  Clock,
   Copy,
   Expand,
   Minimize2,
@@ -14,15 +13,18 @@ import {
   Square,
   Terminal as TerminalIcon,
   Unplug,
-  Zap,
 } from 'lucide-vue-next'
 import BrandMark from '@/components/BrandMark.vue'
 import { useConnectionStore } from '@/stores/connection'
 import { useSettingsStore } from '@/stores/settings'
 import { useToastStore } from '@/stores/toast'
-import { executeStream, sendInput } from '@/services/pm3'
+import { sendInput } from '@/services/pm3'
+import { runStream, stopActive } from '@/services/pm3Runner'
 import { copyText, errorMessage } from '@/utils/format'
 
+defineOptions({ name: 'TerminalView' })
+
+const route = useRoute()
 const router = useRouter()
 const connection = useConnectionStore()
 const settings = useSettingsStore()
@@ -32,8 +34,9 @@ const terminalHost = ref<HTMLDivElement | null>(null)
 const terminalPage = ref<HTMLDivElement | null>(null)
 const terminalReady = ref(false)
 const running = ref(false)
+const stopping = ref(false)
 const lastCommand = ref('')
-const historyCount = ref(0)
+const historyCount = ref(settings.terminalHistory.length)
 const fullscreen = ref(false)
 const reconnecting = ref(false)
 const fontSize = ref(window.innerWidth < 640 ? 14 : 13.5)
@@ -48,7 +51,7 @@ let lineBuffer = ''
 let runningBuffer = ''
 let colorPending = ''
 let cursorPos = 0
-let history: string[] = []
+let history: string[] = [...settings.terminalHistory]
 let historyIndex = -1
 
 const OUTPUT_COLORS: Record<string, string> = {
@@ -469,16 +472,18 @@ async function runCommand(command: string) {
   }
 
   lastCommand.value = normalized
-  history = [...history.filter((entry) => entry !== normalized), normalized].slice(-200)
+  settings.pushTerminalHistory(normalized)
+  history = [...settings.terminalHistory]
   historyCount.value = history.length
   historyIndex = -1
   running.value = true
+  stopping.value = false
   runningBuffer = ''
   colorPending = ''
   let endedWithNewline = false
 
   try {
-    await executeStream(normalized, (chunk) => {
+    await runStream(normalized, (chunk) => {
       endedWithNewline = chunk.endsWith('\n')
       writeOutput(chunk)
     })
@@ -497,9 +502,20 @@ async function runCommand(command: string) {
     }
   } finally {
     running.value = false
+    stopping.value = false
     runningBuffer = ''
     colorPending = ''
     if (term && connection.isConnected) writePrompt()
+  }
+}
+
+async function stopCommand() {
+  if (!running.value || stopping.value) return
+  stopping.value = true
+  try {
+    await stopActive()
+  } catch {
+    await sendInput('\n').catch(() => {})
   }
 }
 
@@ -513,10 +529,20 @@ function focusTerminal() {
 }
 
 async function copySelection() {
-  const selection = term?.getSelection()
-  if (!selection) return
+  if (!term) return
+  let text = term.getSelection()
+  if (!text) {
+    const buffer = term.buffer.active
+    const lines: string[] = []
+    for (let i = 0; i < buffer.length; i += 1) {
+      const line = buffer.getLine(i)?.translateToString(true)
+      if (line !== undefined) lines.push(line)
+    }
+    text = lines.join('\n').trimEnd()
+  }
+  if (!text) return
   try {
-    await copyText(selection)
+    await copyText(text)
     toast.success(settings.t('toast.copied'))
   } catch {
     toast.error(settings.t('toast.copyFailed'))
@@ -529,10 +555,15 @@ async function reconnect() {
   try {
     const session = await connection.reconnect()
     if (!session) {
-      toast.warning(settings.t('terminal.connectFirst'), settings.t('terminal.connectFirstBody'))
+      connection.quickConnectOpen = true
     } else {
       await nextTick()
-      resetTerminal()
+      if (!term) initialiseTerminal()
+      else {
+        term.writeln('')
+        writeWelcome()
+        term.focus()
+      }
     }
   } catch {
     /* store reports */
@@ -541,16 +572,75 @@ async function reconnect() {
   }
 }
 
-function resetTerminal() {
-  if (!term) {
-    initialiseTerminal()
-    return
+function applyPrefill(rawPrefill: unknown) {
+  if (typeof rawPrefill !== 'string' || !rawPrefill.trim()) return
+  const cmd = rawPrefill.trim()
+  if (term && connection.isConnected && !running.value) {
+    replaceCurrentLine(cmd)
+    term.focus()
   }
-  term.reset()
-  term.options.theme = terminalTheme()
-  writeWelcome()
-  term.focus()
 }
+
+function goHome() {
+  if (window.history.length > 1) void router.back()
+  else void router.push('/')
+}
+
+watch(
+  () => connection.isConnected,
+  async (connected) => {
+    if (connected) {
+      lineBuffer = ''
+      cursorPos = 0
+      historyIndex = -1
+      await nextTick()
+      if (!term) {
+        initialiseTerminal()
+      } else {
+        term.writeln('')
+        writeWelcome()
+        term.focus()
+      }
+      applyPrefill(route.query.prefill)
+    } else if (term) {
+      // Preserve scrollback read-only on disconnect so field operators never lose captured UIDs/keys.
+      term.writeln('')
+      term.writeln(`\x1b[33m[!] ${settings.t('terminal.sessionEnded')}\x1b[0m`)
+    }
+  },
+)
+
+watch(
+  () => route.query.prefill,
+  (val) => {
+    applyPrefill(val)
+  },
+)
+
+watch(
+  () => settings.theme,
+  () => {
+    if (term) term.options.theme = terminalTheme()
+  },
+)
+
+onActivated(() => {
+  installViewportWatcher()
+  nextTick(() => {
+    fitAddon?.fit()
+    applyPrefill(route.query.prefill)
+  })
+})
+
+onMounted(async () => {
+  document.addEventListener('fullscreenchange', onFullscreenChange)
+  installViewportWatcher()
+  if (connection.isConnected) {
+    await nextTick()
+    initialiseTerminal()
+    applyPrefill(route.query.prefill)
+  }
+})
 
 async function toggleFullscreen() {
   try {
@@ -571,53 +661,6 @@ function onFullscreenChange() {
   fullscreen.value = Boolean(document.fullscreenElement)
   setTimeout(() => fitAddon?.fit(), 120)
 }
-
-function goHome() {
-  void router.push('/')
-}
-
-watch(
-  () => connection.isConnected,
-  async (connected) => {
-    if (connected) {
-      lineBuffer = ''
-      cursorPos = 0
-      historyIndex = -1
-      await nextTick()
-      if (!term) initialiseTerminal()
-      else {
-        term.reset()
-        writeWelcome()
-        term.focus()
-      }
-    } else if (term) {
-      term.writeln('')
-      term.writeln(`\x1b[33m${settings.t('terminal.sessionEnded')}\x1b[0m`)
-      term.dispose()
-      term = null
-      fitAddon = null
-      terminalReady.value = false
-      resizeObserver?.disconnect()
-      resizeObserver = null
-    }
-  },
-)
-
-watch(
-  () => settings.theme,
-  () => {
-    if (term) term.options.theme = terminalTheme()
-  },
-)
-
-onMounted(async () => {
-  document.addEventListener('fullscreenchange', onFullscreenChange)
-  installViewportWatcher()
-  if (connection.isConnected) {
-    await nextTick()
-    initialiseTerminal()
-  }
-})
 
 onUnmounted(() => {
   document.removeEventListener('fullscreenchange', onFullscreenChange)
@@ -641,10 +684,19 @@ onUnmounted(() => {
       </div>
 
       <div class="terminal-actions">
+        <button
+          v-if="running"
+          class="btn btn--danger btn--sm"
+          :disabled="stopping"
+          @click="stopCommand"
+        >
+          <Square :size="12" fill="currentColor" />
+          {{ stopping ? settings.t('rf.stopping') : settings.t('rf.stop') }}
+        </button>
         <button class="icon-btn icon-btn--bordered" :title="settings.t('terminal.reconnect')" :disabled="reconnecting" @click="reconnect">
           <RefreshCw :size="16" :class="{ spinning: reconnecting }" />
         </button>
-        <button class="icon-btn icon-btn--bordered" :title="settings.t('terminal.copySelection')" @click="copySelection">
+        <button class="icon-btn icon-btn--bordered" :title="settings.t('terminal.copyAll')" @click="copySelection">
           <Copy :size="16" />
         </button>
         <button class="icon-btn icon-btn--bordered" :title="settings.t('terminal.clear')" @click="clearTerminal">
@@ -656,6 +708,14 @@ onUnmounted(() => {
         </button>
       </div>
     </header>
+
+    <div v-if="!connection.isConnected && terminalReady" class="terminal-frozen">
+      <span>{{ settings.t('terminal.disconnected') }}</span>
+      <button class="btn btn--primary btn--sm" :disabled="reconnecting" @click="reconnect">
+        <RefreshCw :size="13" :class="{ spinning: reconnecting }" />
+        {{ settings.t('terminal.reconnect') }}
+      </button>
+    </div>
 
     <div v-if="connection.isConnected" class="terminal-toolbar" role="toolbar">
       <div class="terminal-toolbar__keys">
@@ -677,7 +737,7 @@ onUnmounted(() => {
       </div>
     </div>
 
-    <div v-if="connection.isConnected" class="terminal-body">
+    <div v-if="connection.isConnected || terminalReady" class="terminal-body">
       <div class="terminal-window">
         <div ref="terminalHost" class="terminal-host" @click="focusTerminal" />
       </div>
@@ -744,6 +804,19 @@ onUnmounted(() => {
   border-bottom: 1px solid var(--border);
   background: var(--bg-deep);
   flex: none;
+}
+
+.terminal-frozen {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  border-bottom: 1px solid rgba(211, 160, 79, 0.35);
+  background: var(--warning-dim);
+  color: var(--warning);
+  font-size: 12.5px;
+  font-weight: 500;
 }
 
 .terminal-toolbar {
@@ -1018,15 +1091,21 @@ onUnmounted(() => {
   .terminal-bar {
     gap: 6px;
     padding-inline: 8px;
-    height: 48px;
+    height: 52px;
   }
 
   .terminal-brand span {
     display: none;
   }
 
-  .terminal-actions .icon-btn:nth-child(2) {
-    display: none;
+  .terminal-toolbar__key {
+    min-width: 38px;
+    height: 38px;
+    font-size: 12px;
+  }
+
+  .terminal-toolbar__font {
+    min-width: 34px;
   }
 
   .terminal-host :deep(.xterm) {

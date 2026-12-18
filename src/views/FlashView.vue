@@ -205,7 +205,7 @@ function goBack() {
     toast.warning(settings.t('flash.flashInProgress'), settings.t('flash.flashInProgressBody'))
     return
   }
-  void router.push('/')
+  void router.push('/device')
 }
 
 function selectImage(image: FirmwareImage) {

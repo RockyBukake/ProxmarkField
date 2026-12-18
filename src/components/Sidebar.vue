@@ -2,23 +2,25 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import {
+  Battery,
   Check,
   ChevronRight,
+  Cpu,
+  CreditCard,
   FolderOpen,
   Github,
-  Home,
   Languages,
   Palette,
-  Settings,
+  Radio,
   Terminal,
   Usb,
+  Wrench,
 } from 'lucide-vue-next'
 import BrandMark from './BrandMark.vue'
-import { useSettingsStore } from '@/stores/settings'
+import { useSettingsStore, type ThemeName } from '@/stores/settings'
 import { useConnectionStore } from '@/stores/connection'
 import { usePlatformStore } from '@/stores/platform'
 import { openExternal } from '@/services/backend'
-import type { ThemeName } from '@/stores/settings'
 import { APP_REPOSITORY } from '@/config/links'
 
 const route = useRoute()
@@ -27,9 +29,11 @@ const connection = useConnectionStore()
 const platform = usePlatformStore()
 
 const navItems = computed(() => [
-  { name: 'home', to: '/', label: settings.t('nav.home'), icon: Home },
-  { name: 'files', to: '/files', label: settings.t('nav.files'), icon: FolderOpen },
-  { name: 'settings', to: '/settings', label: settings.t('nav.settings'), icon: Settings },
+  { name: 'scan', to: '/', label: settings.t('nav.scan'), icon: Radio },
+  { name: 'cards', to: '/cards', label: settings.t('nav.cards'), icon: CreditCard },
+  { name: 'tools', to: '/tools', label: settings.t('nav.tools'), icon: Wrench },
+  { name: 'device', to: '/device', label: settings.t('nav.device'), icon: Cpu },
+  { name: 'files', to: '/files', label: settings.t('nav.rawFiles'), icon: FolderOpen },
 ])
 
 const statusLabel = computed(() => {
@@ -47,8 +51,7 @@ const statusClass = computed(() => {
 })
 
 const version = computed(() => platform.info.version || '0.0.1-local')
-
-const themes: ThemeName[] = ['abyss', 'midnight', 'carbon', 'nebula']
+const themes: ThemeName[] = ['abyss', 'midnight', 'carbon', 'nebula', 'daylight']
 
 const languageOpen = ref(false)
 const languageRoot = ref<HTMLElement | null>(null)
@@ -99,7 +102,7 @@ function openRepository() {
     <header class="brand">
       <BrandMark :size="26" />
       <div class="brand__text">
-        <span class="brand__name">Proxmark Studio</span>
+        <span class="brand__name">{{ settings.t('common.appName') }}</span>
         <span class="brand__sub">{{ settings.t('shell.tagline') }}</span>
       </div>
     </header>
@@ -121,31 +124,27 @@ function openRepository() {
 
     <div class="sidebar__spacer" />
 
-    <RouterLink v-if="connection.isConnected" to="/terminal" class="session-card">
-      <div class="session-card__top">
-        <span class="status-dot status-dot--online" />
-        <span class="session-card__state">{{ statusLabel }}</span>
-        <ChevronRight :size="14" class="session-card__chevron" />
-      </div>
-      <div class="session-card__port mono truncate">{{ connection.portLabel }}</div>
-      <div class="session-card__transport">
-        <Terminal :size="12" />
-        {{ settings.t('shell.openTerminal') }}
-      </div>
-    </RouterLink>
+    <div class="session-wrap">
+      <button class="session-card session-card--btn" @click="connection.quickConnectOpen = true">
+        <div class="session-card__top">
+          <span class="status-dot" :class="`status-dot--${statusClass}`" />
+          <span class="session-card__state">{{ statusLabel }}</span>
+          <span v-if="connection.isConnected && connection.battery?.percent !== null && connection.battery?.percent !== undefined" class="session-card__batt mono">
+            <Battery :size="11" /> {{ connection.battery.percent }}%
+          </span>
+          <ChevronRight :size="14" class="session-card__chevron" />
+        </div>
+        <div v-if="connection.isConnected" class="session-card__port mono truncate">{{ connection.portLabel }}</div>
+        <div v-else class="session-card__port session-card__port--muted truncate">
+          {{ settings.t('connect.tapToConnect') }}
+        </div>
+      </button>
 
-    <div v-else class="session-card">
-      <div class="session-card__top">
-        <span class="status-dot" :class="`status-dot--${statusClass}`" />
-        <span class="session-card__state">{{ statusLabel }}</span>
-      </div>
-      <div class="session-card__port session-card__port--muted truncate">
-        {{ settings.t('shell.noSession') }}
-      </div>
-      <div class="session-card__transport">
-        <Usb :size="12" />
-        {{ platform.osLabel }} · {{ platform.info.arch }}
-      </div>
+      <RouterLink to="/terminal" class="session-terminal-link">
+        <Terminal :size="13" />
+        <span>{{ settings.t('shell.openTerminal') }}</span>
+        <Usb v-if="connection.transport === 'usb'" :size="12" class="ml-auto" />
+      </RouterLink>
     </div>
 
     <footer class="sidebar__foot">
@@ -232,7 +231,7 @@ function openRepository() {
 }
 
 .brand__sub {
-  font-size: 11px;
+  font-size: 10.5px;
   color: var(--muted);
   white-space: nowrap;
 }
@@ -254,15 +253,13 @@ function openRepository() {
   display: flex;
   align-items: center;
   gap: 9px;
-  height: 32px;
+  height: 34px;
   padding: 0 8px;
   border-radius: var(--radius-sm);
   color: var(--muted);
   font-size: 13px;
   font-weight: 500;
-  transition:
-    color var(--transition),
-    background var(--transition);
+  transition: color var(--transition), background var(--transition);
 }
 
 .nav__item:hover {
@@ -280,10 +277,6 @@ function openRepository() {
   flex: none;
 }
 
-.nav__item:hover .nav__icon {
-  color: var(--muted);
-}
-
 .nav__item--active .nav__icon {
   color: var(--accent);
 }
@@ -293,17 +286,24 @@ function openRepository() {
   min-height: 24px;
 }
 
-.session-card {
-  display: block;
-  padding: 10px 11px;
+.session-wrap {
+  display: flex;
+  flex-direction: column;
   border-radius: var(--radius-md);
   border: 1px solid var(--border);
   background: var(--panel);
-  transition: border-color var(--transition);
+  overflow: hidden;
 }
 
-a.session-card:hover {
-  border-color: var(--border-strong);
+.session-card--btn {
+  display: block;
+  width: 100%;
+  padding: 10px 11px;
+  text-align: left;
+}
+
+.session-card--btn:hover {
+  background: var(--panel-hover);
 }
 
 .session-card__top {
@@ -317,6 +317,14 @@ a.session-card:hover {
   font-size: 12px;
   font-weight: 500;
   color: var(--text-soft);
+}
+
+.session-card__batt {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 11px;
+  color: var(--success);
 }
 
 .session-card__chevron {
@@ -335,15 +343,23 @@ a.session-card:hover {
   font-family: var(--font-sans);
 }
 
-.session-card__transport {
+.session-terminal-link {
   display: flex;
   align-items: center;
-  gap: 5px;
-  margin-top: 8px;
-  padding-top: 8px;
+  gap: 6px;
+  padding: 8px 11px;
   border-top: 1px solid var(--border);
-  font-size: 11px;
+  font-size: 11.5px;
   color: var(--muted);
+}
+
+.session-terminal-link:hover {
+  background: var(--panel-hover);
+  color: var(--text);
+}
+
+.ml-auto {
+  margin-left: auto;
 }
 
 .sidebar__foot {
@@ -417,10 +433,6 @@ a.session-card:hover {
   padding: 0 2px;
   font-size: 11px;
   color: var(--faint);
-}
-
-.foot-meta .mono {
-  font-size: 11px;
 }
 
 .foot-dot {

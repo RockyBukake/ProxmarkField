@@ -4,8 +4,9 @@ import { useSettingsStore } from './settings'
 import { useToastStore } from './toast'
 import * as pm3 from '@/services/pm3'
 import type { SessionInfo } from '@/services/pm3'
+import * as pm3Runner from '@/services/pm3Runner'
 import {
-  listSerialPorts,
+  listSerialPortsDetailed,
   isAndroid,
   type SerialPortInfo,
 } from '@/services/backend'
@@ -16,7 +17,13 @@ import {
   type BleDeviceInfo,
   type BleUartConfig,
 } from '@/services/ble'
-import { parseDeviceInfo, hasDeviceDetails as deviceHasDetails, type DeviceInfo } from '@/services/deviceInfo'
+import {
+  parseDeviceInfo,
+  parseBatteryInfo,
+  hasDeviceDetails as deviceHasDetails,
+  type DeviceInfo,
+} from '@/parsers/device'
+import type { BatteryInfo } from '@/parsers/types'
 import { errorMessage } from '@/utils/format'
 import {
   buildTcpEndpoint,
@@ -54,16 +61,23 @@ export const useConnectionStore = defineStore('connection', () => {
   const portLabel = ref('')
   const session = ref<SessionInfo | null>(null)
   const device = ref<DeviceInfo | null>(null)
+  const battery = ref<BatteryInfo | null>(null)
   const clientVersion = ref('')
   const connectedAt = ref<number | null>(null)
   const lastError = ref('')
   const probing = ref(false)
   const disconnecting = ref(false)
+  const cancelling = ref(false)
+  const autoReconnecting = ref(false)
+  const quickConnectOpen = ref(false)
   const serialPorts = ref<SerialPortInfo[]>([])
+  const bluetoothDisabled = ref(false)
+  const portScanError = ref('')
   const loadingPorts = ref(false)
   const bridgePort = ref<number | null>(null)
   const lastBleDevice = ref<BleDeviceInfo | null>(null)
   const lastSerial = ref('')
+  const lastSerialTransport = ref<'usb' | 'spp' | null>(null)
   const lastTcp = ref<TcpEndpoint | null>(null)
   const initialised = ref(false)
 
@@ -73,11 +87,11 @@ export const useConnectionStore = defineStore('connection', () => {
   let tcpDisconnectInFlight = false
   let deviceWatchTimer: number | null = null
   let deviceCheckBusy = false
+  let activeConnectToken = 0
 
   const DEVICE_WATCH_INTERVAL = 2500
 
   function portKey(value: string): string {
-    // Windows exposes the same port as COM3 and \\.\COM3 depending on the API.
     return value
       .trim()
       .replace(/^\\\\\.\\/, '')
@@ -99,8 +113,9 @@ export const useConnectionStore = defineStore('connection', () => {
     if (deviceCheckBusy) return
     deviceCheckBusy = true
     try {
-      const ports = await listSerialPorts()
-      serialPorts.value = ports
+      const result = await listSerialPortsDetailed()
+      serialPorts.value = result.ports
+      bluetoothDisabled.value = result.bluetoothDisabled
       if (!isConnected.value) return
 
       const expected = [session.value?.port, lastSerial.value, portLabel.value]
@@ -108,10 +123,10 @@ export const useConnectionStore = defineStore('connection', () => {
         .map(portKey)
       if (!expected.length) return
 
-      const present = ports.some((port) => expected.includes(portKey(port.path)))
+      const present = result.ports.some((port) => expected.includes(portKey(port.path)))
       if (!present) await handleDeviceLost()
     } catch {
-      // A transient enumeration failure is not proof that the device is gone.
+      /* transient enumeration failure */
     } finally {
       deviceCheckBusy = false
     }
@@ -134,6 +149,7 @@ export const useConnectionStore = defineStore('connection', () => {
     status.value = 'error'
     session.value = null
     device.value = null
+    battery.value = null
     connectedAt.value = null
     toast.error(settings.t('home.deviceLostToast'), settings.t('home.deviceLostBody'))
 
@@ -141,12 +157,10 @@ export const useConnectionStore = defineStore('connection', () => {
     androidTransport = null
     if (nativeTransport) await nativeTransport.close().catch(() => {})
 
-    // The port is gone, so closing the client session may block on the dead
-    // handle.  Do not make the UI wait for it.
     try {
       await withTimeout(pm3.disconnect(), 3000, 'disconnect timed out')
     } catch {
-      /* the device is already gone */
+      /* already gone */
     }
   }
 
@@ -179,6 +193,8 @@ export const useConnectionStore = defineStore('connection', () => {
     status.value = 'connected'
     connectedAt.value = Date.now()
     lastError.value = ''
+    cancelling.value = false
+    autoReconnecting.value = false
     startDeviceWatch()
   }
 
@@ -186,11 +202,14 @@ export const useConnectionStore = defineStore('connection', () => {
     stopDeviceWatch()
     session.value = null
     device.value = null
+    battery.value = null
     status.value = 'idle'
     transport.value = null
     portLabel.value = ''
     connectedAt.value = null
     bridgePort.value = null
+    cancelling.value = false
+    autoReconnecting.value = false
   }
 
   async function init() {
@@ -199,14 +218,17 @@ export const useConnectionStore = defineStore('connection', () => {
     try {
       clientVersion.value = await pm3.version()
     } catch {
-      /* the plugin may not be available in a plain browser preview */
+      /* browser preview */
     }
     try {
       const info = await pm3.status()
       if (info.open && !info.offline) {
         const loopback = /^tcp:(127\.0\.0\.1|localhost|\[::1\]):/i.test(info.port)
-        const detected: Transport = loopback ? 'ble' : info.port.startsWith('tcp:') ? 'tcp' : 'usb'
-        let label = info.port
+        let detected: Transport = loopback ? 'ble' : info.port.startsWith('tcp:') ? 'tcp' : 'usb'
+        if (loopback && settings.lastDevice && settings.lastDevice.transport !== 'tcp') {
+          detected = settings.lastDevice.transport
+        }
+        let label = settings.lastDevice?.name || info.port
         if (detected === 'tcp') {
           const endpoint = parseTcpEndpointString(info.port)
           if (endpoint) {
@@ -216,9 +238,49 @@ export const useConnectionStore = defineStore('connection', () => {
         }
         applySession(info, detected, label)
         void probeDevice()
+        return
       }
     } catch {
       /* no session yet */
+    }
+
+    if (settings.autoReconnect && settings.lastDevice) {
+      void attemptAutoReconnect()
+    }
+  }
+
+  async function attemptAutoReconnect() {
+    const saved = settings.lastDevice
+    if (!saved || isConnected.value || status.value === 'connecting') return
+    autoReconnecting.value = true
+    try {
+      if (saved.transport === 'tcp' && saved.host && saved.port) {
+        await connectTcp(saved.host, saved.port, false)
+      } else if (saved.transport === 'ble') {
+        await connectBle(
+          {
+            address: saved.id,
+            name: saved.name,
+            rssi: -70,
+            isConnected: false,
+            isBonded: true,
+          },
+          undefined,
+          false,
+        )
+      } else if (saved.transport === 'spp') {
+        await connectSpp(saved.id, false)
+      } else if (saved.transport === 'usb') {
+        await connectUsb(saved.id, false)
+      }
+    } catch {
+      // Auto-reconnect is best-effort on startup; stay quiet if device is off.
+      if (status.value === 'error') {
+        status.value = 'idle'
+        lastError.value = ''
+      }
+    } finally {
+      autoReconnecting.value = false
     }
   }
 
@@ -228,8 +290,6 @@ export const useConnectionStore = defineStore('connection', () => {
       if (info.open && !info.offline) {
         if (status.value === 'connected') session.value = info
       } else if (status.value === 'connected') {
-        // The client closed the session underneath us (for example after the
-        // cable was pulled while a command was running).
         if (transport.value === 'ble') await handleBleDisconnect()
         else if (transport.value === 'tcp') await handleTcpDisconnect()
         else await handleDeviceLost()
@@ -242,11 +302,16 @@ export const useConnectionStore = defineStore('connection', () => {
 
   async function refreshPorts() {
     loadingPorts.value = true
+    portScanError.value = ''
     try {
-      serialPorts.value = await listSerialPorts()
+      const result = await listSerialPortsDetailed()
+      serialPorts.value = result.ports
+      bluetoothDisabled.value = result.bluetoothDisabled
+      portScanError.value = result.error
     } catch (error) {
       serialPorts.value = []
-      lastError.value = errorMessage(error)
+      portScanError.value = errorMessage(error)
+      lastError.value = portScanError.value
     } finally {
       loadingPorts.value = false
     }
@@ -256,146 +321,230 @@ export const useConnectionStore = defineStore('connection', () => {
     if (!isConnected.value) return
     probing.value = true
     try {
-      const [versionResult, statusResult] = await Promise.allSettled([
-        withTimeout(pm3.execute('hw version'), 20000, 'hw version timed out'),
-        withTimeout(pm3.execute('hw status'), 20000, 'hw status timed out'),
-      ])
-      const versionOut = versionResult.status === 'fulfilled' ? versionResult.value.output : ''
-      const statusOut = statusResult.status === 'fulfilled' ? statusResult.value.output : ''
-      // The port may have disappeared while the two commands were running.
+      let versionOut = ''
+      let statusOut = ''
+      try {
+        const res = await pm3Runner.runCommand('hw version', 20000)
+        versionOut = res.output
+      } catch (err) {
+        if (!statusOut) lastError.value = errorMessage(err)
+      }
+      if (!isConnected.value) return
+      try {
+        const res = await pm3Runner.runCommand('hw status', 20000)
+        statusOut = res.output
+      } catch (err) {
+        if (!versionOut) lastError.value = errorMessage(err)
+      }
       if (!isConnected.value) return
       device.value = parseDeviceInfo(versionOut, statusOut)
-      if (!versionOut && !statusOut) {
-        const reason =
-          versionResult.status === 'rejected' ? errorMessage(versionResult.reason) : 'No identification output'
-        lastError.value = reason
+      battery.value = parseBatteryInfo(statusOut)
+      if (!versionOut && !statusOut && !lastError.value) {
+        lastError.value = 'No identification output'
       }
     } finally {
       probing.value = false
     }
   }
 
-  async function openSession(port: string, chosenTransport: Transport, label?: string) {
-    if (isConnected.value) await disconnect()
+  async function refreshBattery(): Promise<BatteryInfo | null> {
+    if (!isConnected.value || pm3Runner.isBusy.value) return battery.value
+    try {
+      const res = await pm3Runner.runCommand('hw status', 15000)
+      if (!isConnected.value) return null
+      const parsed = parseBatteryInfo(res.output)
+      battery.value = parsed
+      return parsed
+    } catch {
+      return battery.value
+    }
+  }
+
+  function isCancelled(token: number): boolean {
+    return cancelling.value || token !== activeConnectToken
+  }
+
+  async function cancelConnect() {
+    if (status.value !== 'connecting') return
+    cancelling.value = true
+    autoReconnecting.value = false
+    activeConnectToken += 1
+    const bleBridge = bridge
+    const native = androidTransport
+    bridge = null
+    androidTransport = null
+    if (bleBridge) await bleBridge.close().catch(() => {})
+    if (native) await native.close().catch(() => {})
+    await pm3.disconnect().catch(() => {})
+    resetSession()
+  }
+
+  async function openSession(port: string, chosenTransport: Transport, label: string, token: number) {
     status.value = 'connecting'
     lastError.value = ''
     transport.value = chosenTransport
-    portLabel.value = label ?? port
+    portLabel.value = label || port
     try {
       const info = await withTimeout(pm3.connect(port), 45000, 'Connection timed out')
+      if (isCancelled(token)) {
+        await pm3.disconnect().catch(() => {})
+        throw new Error('Connection cancelled')
+      }
       if (!info.open || info.offline) {
         throw new Error('The client opened an offline session instead of connecting to the device.')
       }
-      applySession(info, chosenTransport, label ?? port)
+      applySession(info, chosenTransport, label || port)
       void probeDevice()
       return info
     } catch (error) {
+      if (isCancelled(token)) {
+        resetSession()
+        throw error
+      }
       status.value = 'error'
       lastError.value = errorMessage(error)
       session.value = null
       transport.value = chosenTransport
-      portLabel.value = label ?? port
+      portLabel.value = label || port
       try {
         await pm3.disconnect()
       } catch {
-        /* ignore cleanup failures */
+        /* ignore */
       }
       throw error
     }
   }
 
   async function connectUsb(port: string, notifyError = true) {
+    if (isConnected.value) await disconnect(true)
+    const token = ++activeConnectToken
+    cancelling.value = false
     lastSerial.value = port
+    lastSerialTransport.value = 'usb'
     lastBleDevice.value = null
     lastTcp.value = null
     try {
       if (isAndroid) {
-        if (isConnected.value) await disconnect()
         status.value = 'connecting'
         transport.value = 'usb'
         portLabel.value = port
         lastError.value = ''
-        androidTransport = await openAndroidTransport('usb', port, () => { void handleDeviceLost() })
-        const info = await openSession(`tcp:127.0.0.1:${androidTransport.port}`, 'usb', port)
+        androidTransport = await openAndroidTransport('usb', port, () => {
+          void handleDeviceLost()
+        })
+        if (isCancelled(token)) {
+          await androidTransport.close().catch(() => {})
+          androidTransport = null
+          throw new Error('Connection cancelled')
+        }
+        const info = await openSession(`tcp:127.0.0.1:${androidTransport.port}`, 'usb', port, token)
+        settings.setLastDevice({ transport: 'usb', id: port, name: port })
         if (notifyError) toast.success(settings.t('home.connectedToast', { port }))
         return info
       }
-      const info = await openSession(port, 'usb')
+      const info = await openSession(port, 'usb', port, token)
+      settings.setLastDevice({ transport: 'usb', id: port, name: port })
       if (notifyError) toast.success(settings.t('home.connectedToast', { port }))
       return info
     } catch (error) {
       if (androidTransport) {
-        const transport = androidTransport
+        const current = androidTransport
         androidTransport = null
-        await transport.close().catch(() => {})
+        await current.close().catch(() => {})
       }
-      status.value = 'error'
-      lastError.value = errorMessage(error)
-      transport.value = 'usb'
-      portLabel.value = port
-      if (notifyError) toast.error(settings.t('home.connectionFailed'), errorMessage(error))
+      if (!isCancelled(token)) {
+        status.value = 'error'
+        lastError.value = errorMessage(error)
+        transport.value = 'usb'
+        portLabel.value = port
+        if (notifyError) toast.error(settings.t('home.connectionFailed'), errorMessage(error))
+      }
       throw error
     }
   }
 
-  async function connectSpp(port: string) {
+  async function connectSpp(port: string, notifyError = true) {
+    if (isConnected.value) await disconnect(true)
+    const token = ++activeConnectToken
+    cancelling.value = false
     lastSerial.value = port
+    lastSerialTransport.value = 'spp'
     lastBleDevice.value = null
     lastTcp.value = null
     try {
       if (isAndroid) {
-        if (isConnected.value) await disconnect()
         status.value = 'connecting'
         transport.value = 'spp'
         portLabel.value = port
         lastError.value = ''
-        androidTransport = await openAndroidTransport('spp', port, () => { void handleDeviceLost() })
-        const info = await openSession(`tcp:127.0.0.1:${androidTransport.port}`, 'spp', port)
-        toast.success(settings.t('home.connectedToast', { port }))
+        androidTransport = await openAndroidTransport('spp', port, () => {
+          void handleDeviceLost()
+        })
+        if (isCancelled(token)) {
+          await androidTransport.close().catch(() => {})
+          androidTransport = null
+          throw new Error('Connection cancelled')
+        }
+        const info = await openSession(`tcp:127.0.0.1:${androidTransport.port}`, 'spp', port, token)
+        settings.setLastDevice({ transport: 'spp', id: port, name: port })
+        if (notifyError) toast.success(settings.t('home.connectedToast', { port }))
         return info
       }
-      const info = await openSession(port, 'spp')
-      toast.success(settings.t('home.connectedToast', { port }))
+      const info = await openSession(port, 'spp', port, token)
+      settings.setLastDevice({ transport: 'spp', id: port, name: port })
+      if (notifyError) toast.success(settings.t('home.connectedToast', { port }))
       return info
     } catch (error) {
       if (androidTransport) {
-        const transport = androidTransport
+        const current = androidTransport
         androidTransport = null
-        await transport.close().catch(() => {})
+        await current.close().catch(() => {})
       }
-      status.value = 'error'
-      lastError.value = errorMessage(error)
-      transport.value = 'spp'
-      portLabel.value = port
-      toast.error(settings.t('home.connectionFailed'), errorMessage(error))
+      if (!isCancelled(token)) {
+        status.value = 'error'
+        lastError.value = errorMessage(error)
+        transport.value = 'spp'
+        portLabel.value = port
+        if (notifyError) toast.error(settings.t('home.connectionFailed'), errorMessage(error))
+      }
       throw error
     }
   }
 
-  async function connectTcp(host: string, port: number) {
+  async function connectTcp(host: string, port: number, notifyError = true) {
+    if (isConnected.value) await disconnect(true)
+    const token = ++activeConnectToken
+    cancelling.value = false
     const endpoint: TcpEndpoint = { host, port }
     const label = formatTcpEndpoint(endpoint)
     lastBleDevice.value = null
     lastSerial.value = ''
+    lastSerialTransport.value = null
     lastTcp.value = endpoint
     try {
-      const info = await openSession(buildTcpEndpoint(endpoint), 'tcp', label)
-      toast.success(settings.t('home.tcpConnectedToast', { endpoint: label }))
+      const info = await openSession(buildTcpEndpoint(endpoint), 'tcp', label, token)
+      settings.setLastDevice({ transport: 'tcp', id: label, name: label, host, port })
+      if (notifyError) toast.success(settings.t('home.tcpConnectedToast', { endpoint: label }))
       return info
     } catch (error) {
-      toast.error(settings.t('home.connectionFailed'), errorMessage(error))
+      if (!isCancelled(token) && notifyError) {
+        toast.error(settings.t('home.connectionFailed'), errorMessage(error))
+      }
       throw error
     }
   }
 
-  async function connectBle(bleDevice: BleDeviceInfo, config?: BleUartConfig) {
-    if (isConnected.value) await disconnect()
+  async function connectBle(bleDevice: BleDeviceInfo, config?: BleUartConfig, notifyError = true) {
+    if (isConnected.value) await disconnect(true)
+    const token = ++activeConnectToken
+    cancelling.value = false
     status.value = 'connecting'
     transport.value = 'ble'
     portLabel.value = `BLE · ${bleDevice.name}`
     lastError.value = ''
     lastBleDevice.value = bleDevice
     lastSerial.value = ''
+    lastSerialTransport.value = null
     lastTcp.value = null
 
     try {
@@ -405,29 +554,43 @@ export const useConnectionStore = defineStore('connection', () => {
           void handleBleDisconnect()
         },
       })
+      if (isCancelled(token)) {
+        await bridge.close().catch(() => {})
+        bridge = null
+        throw new Error('Connection cancelled')
+      }
       bridgePort.value = bridge.port
       const info = await withTimeout(
         pm3.connect(`tcp:127.0.0.1:${bridge.port}`),
         45000,
         'Timed out while opening the Proxmark session over BLE',
       )
+      if (isCancelled(token)) {
+        await pm3.disconnect().catch(() => {})
+        throw new Error('Connection cancelled')
+      }
       if (!info.open || info.offline) throw new Error('The client could not start a hardware session over BLE.')
       applySession(info, 'ble', `BLE · ${bleDevice.name}`)
-      toast.success(settings.t('toast.bleConnected'))
+      settings.setLastDevice({ transport: 'ble', id: bleDevice.address, name: bleDevice.name })
+      if (notifyError) toast.success(settings.t('toast.bleConnected'))
       void probeDevice()
       return info
     } catch (error) {
-      lastError.value = errorMessage(error)
-      status.value = 'error'
       await bridge?.close().catch(() => {})
       bridge = null
       bridgePort.value = null
       try {
         await pm3.disconnect()
       } catch {
-        /* ignore cleanup failures */
+        /* ignore */
       }
-      toast.error(settings.t('home.connectionFailed'), lastError.value)
+      if (!isCancelled(token)) {
+        lastError.value = errorMessage(error)
+        status.value = 'error'
+        if (notifyError) toast.error(settings.t('home.connectionFailed'), lastError.value)
+      } else {
+        resetSession()
+      }
       throw error
     }
   }
@@ -439,6 +602,8 @@ export const useConnectionStore = defineStore('connection', () => {
       lastError.value = 'Bluetooth LE link lost'
       status.value = 'error'
       session.value = null
+      device.value = null
+      battery.value = null
       bridgePort.value = null
       toast.error(settings.t('toast.bleDisconnected'))
       try {
@@ -461,6 +626,7 @@ export const useConnectionStore = defineStore('connection', () => {
       status.value = 'error'
       session.value = null
       device.value = null
+      battery.value = null
       connectedAt.value = null
       toast.error(settings.t('home.deviceLostToast'), settings.t('home.tcpLinkLostBody'))
       try {
@@ -475,9 +641,10 @@ export const useConnectionStore = defineStore('connection', () => {
 
   async function disconnect(silent = false) {
     if (disconnecting.value) return
+    activeConnectToken += 1
     const wasConnected = Boolean(session.value?.open)
     const bleBridge = bridge
-    const transport = androidTransport
+    const native = androidTransport
     bridge = null
     androidTransport = null
     disconnecting.value = true
@@ -487,7 +654,7 @@ export const useConnectionStore = defineStore('connection', () => {
       lastError.value = errorMessage(error)
     } finally {
       if (bleBridge) await bleBridge.close().catch(() => {})
-      if (transport) await transport.close().catch(() => {})
+      if (native) await native.close().catch(() => {})
       resetSession()
       disconnecting.value = false
       if (wasConnected && !silent) toast.info(settings.t('home.disconnectedToast'))
@@ -498,7 +665,11 @@ export const useConnectionStore = defineStore('connection', () => {
     if (lastBleDevice.value) return connectBle(lastBleDevice.value)
     if (lastTcp.value) return connectTcp(lastTcp.value.host, lastTcp.value.port)
     if (lastSerial.value) {
-      return transport.value === 'spp' ? connectSpp(lastSerial.value) : connectUsb(lastSerial.value)
+      return lastSerialTransport.value === 'spp' ? connectSpp(lastSerial.value) : connectUsb(lastSerial.value)
+    }
+    if (settings.lastDevice) {
+      await attemptAutoReconnect()
+      return session.value
     }
     return null
   }
@@ -516,12 +687,18 @@ export const useConnectionStore = defineStore('connection', () => {
     portLabel,
     session,
     device,
+    battery,
     clientVersion,
     connectedAt,
     lastError,
     probing,
     disconnecting,
+    cancelling,
+    autoReconnecting,
+    quickConnectOpen,
     serialPorts,
+    bluetoothDisabled,
+    portScanError,
     loadingPorts,
     bridgePort,
     lastBleDevice,
@@ -536,6 +713,8 @@ export const useConnectionStore = defineStore('connection', () => {
     refreshSession,
     refreshPorts,
     probeDevice,
+    refreshBattery,
+    cancelConnect,
     connectUsb,
     connectSpp,
     connectBle,
