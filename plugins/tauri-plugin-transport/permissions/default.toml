@@ -11,4 +11,5 @@ permissions = [
     "allow-close",
     "allow-register-listener",
     "allow-remove-listener",
+    "allow-set-keep-screen-on",
 ]

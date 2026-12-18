@@ -164,13 +164,13 @@ svg {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.1);
+  background: var(--scrollbar-thumb, rgba(255, 255, 255, 0.1));
   border-radius: 99px;
   border: 3px solid transparent;
   background-clip: content-box;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.18);
+  background: var(--scrollbar-thumb-hover, rgba(255, 255, 255, 0.18));
   background-clip: content-box;
 }
 
@@ -464,6 +464,12 @@ svg {
   background: var(--warning-dim);
 }
 
+.badge--success {
+  color: var(--success);
+  border-color: rgba(90, 171, 132, 0.35);
+  background: rgba(90, 171, 132, 0.12);
+}
+
 .badge--neutral {
   color: var(--text-soft);
 }
@@ -486,6 +492,22 @@ svg {
 
 .status-dot--error {
   background: var(--danger);
+}
+
+.status-dot--pulse {
+  animation: status-pulse 1.8s ease-in-out infinite;
+}
+
+@keyframes status-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(1.25);
+  }
 }
 
 /* ---------------------------------------------------------------- forms */
@@ -855,6 +877,12 @@ svg {
   }
 }
 
+@keyframes sheet-in {
+  from {
+    transform: translateY(100%);
+  }
+}
+
 /* ---------------------------------------------------------------- toasts */
 
 .toast-host {
@@ -955,6 +983,81 @@ svg {
 
 /* ---------------------------------------------------------------- responsive */
 
+@media (max-width: 860px) {
+  body {
+    font-size: 14px;
+  }
+
+  .btn {
+    min-height: 44px;
+    padding: 0 14px;
+    font-size: 13.5px;
+  }
+
+  .btn--sm {
+    min-height: 36px;
+    padding: 0 11px;
+    font-size: 12.5px;
+  }
+
+  .icon-btn {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .input,
+  .select {
+    min-height: 44px;
+    font-size: 15px;
+  }
+
+  .segmented__item {
+    min-height: 36px;
+    padding: 0 12px;
+    font-size: 13px;
+  }
+
+  .switch {
+    width: 42px;
+    height: 24px;
+  }
+
+  .switch::before {
+    content: '';
+    position: absolute;
+    inset: -10px;
+  }
+
+  .switch::after {
+    width: 18px;
+    height: 18px;
+  }
+
+  .switch--on::after {
+    transform: translateX(18px);
+  }
+
+  .modal-backdrop:has(.bottom-sheet) {
+    align-items: flex-end;
+    padding: 0;
+  }
+
+  .bottom-sheet {
+    width: 100%;
+    max-width: 100%;
+    height: auto;
+    max-height: 90vh;
+    max-height: 90dvh;
+    border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+    border-bottom: 0;
+    animation: sheet-in 160ms var(--ease-out) both;
+  }
+
+  .bottom-sheet .modal__foot {
+    padding: 10px 16px calc(10px + env(safe-area-inset-bottom));
+  }
+}
+
 @media (max-width: 640px) {
   .modal-backdrop {
     align-items: flex-end;
@@ -983,12 +1086,6 @@ svg {
 
   .modal__foot {
     padding: 10px 16px calc(10px + env(safe-area-inset-bottom));
-  }
-
-  @keyframes sheet-in {
-    from {
-      transform: translateY(100%);
-    }
   }
 
   .toast-host {

@@ -12,6 +12,7 @@ import {
   mockMovePath,
   mockReadFile,
   mockRevealPath,
+  mockWriteWorkspaceText,
 } from './mockBackend'
 
 export const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
@@ -248,6 +249,32 @@ export async function importFiles(
   return invoke<ImportResult>('import_files', { scope, dir, files, overwrite })
 }
 
+export async function writeWorkspaceText(path: string, content: string): Promise<void> {
+  if (!isTauri) return mockWriteWorkspaceText(path, content)
+  await invoke('write_workspace_text', { path, content })
+}
+
+export async function exportFilesZip(
+  paths: string[],
+  archiveName: string,
+  destination?: string,
+): Promise<ExportResult> {
+  if (!isTauri) {
+    const trimmed = archiveName.trim() || 'export'
+    const name = trimmed.toLowerCase().endsWith('.zip') ? trimmed : `${trimmed}.zip`
+    return {
+      path: `${destination?.trim() || 'cache'}/${name}`,
+      name,
+      size: Math.max(1024, paths.length * 1024),
+    }
+  }
+  return invoke<ExportResult>('export_files_zip', {
+    paths,
+    archiveName,
+    destination: destination ?? null,
+  })
+}
+
 export async function exportWorkspaceZip(destination?: string): Promise<ExportResult> {
   if (!isTauri) throw new Error('Export requires the Proxmark Studio app.')
   return invoke<ExportResult>('export_workspace_zip', { destination: destination ?? null })
@@ -304,8 +331,44 @@ export async function revealPath(path: string): Promise<void> {
   await invoke('reveal_path', { path })
 }
 
-export async function listSerialPorts(): Promise<SerialPortInfo[]> {
-  if (!isTauri) return mockListSerialPorts()
+let wakeLockSentinel: { release: () => Promise<void> } | null = null
+
+export async function setKeepScreenOn(enable: boolean): Promise<void> {
+  if (isTauri && isAndroid) {
+    await invoke('plugin:transport|set_keep_screen_on', { enable })
+    return
+  }
+  try {
+    const wakeLock = (
+      navigator as Navigator & {
+        wakeLock?: { request: (type: 'screen') => Promise<{ release: () => Promise<void> }> }
+      }
+    )?.wakeLock
+    if (!wakeLock) return
+    if (enable) {
+      if (!wakeLockSentinel) {
+        wakeLockSentinel = await wakeLock.request('screen')
+      }
+    } else if (wakeLockSentinel) {
+      const sentinel = wakeLockSentinel
+      wakeLockSentinel = null
+      await sentinel.release()
+    }
+  } catch {
+    // Best-effort wake lock; ignore unsupported or background tab errors.
+  }
+}
+
+export interface SerialPortsResult {
+  ports: SerialPortInfo[]
+  bluetoothDisabled: boolean
+  error: string
+}
+
+export async function listSerialPortsDetailed(): Promise<SerialPortsResult> {
+  if (!isTauri) {
+    return { ports: await mockListSerialPorts(), bluetoothDisabled: false, error: '' }
+  }
   if (isAndroid) {
     const [usbResult, sppResult] = await Promise.allSettled([
       invoke<{ devices: Array<{ path: string; name: string; manufacturer: string; vid: number; pid: number }> }>(
@@ -315,29 +378,52 @@ export async function listSerialPorts(): Promise<SerialPortInfo[]> {
     ])
     const usb = usbResult.status === 'fulfilled' ? usbResult.value : { devices: [] }
     const spp = sppResult.status === 'fulfilled' ? sppResult.value : { devices: [] }
-    return [
-      ...usb.devices.map((device) => ({
-        path: device.path,
-        kind: 'usb' as const,
-        manufacturer: device.manufacturer || null,
-        product: device.name || null,
-        serialNumber: null,
-        vid: device.vid ?? null,
-        pid: device.pid ?? null,
-      })),
-      ...spp.devices.map((device) => ({
-        path: device.address,
-        kind: 'bluetooth' as const,
-        manufacturer: null,
-        product: device.name || null,
-        serialNumber: null,
-        vid: null,
-        pid: null,
-        paired: true,
-      })),
-    ]
+    let bluetoothDisabled = false
+    const errors: string[] = []
+    if (usbResult.status === 'rejected') {
+      const reason = usbResult.reason instanceof Error ? usbResult.reason.message : String(usbResult.reason ?? '')
+      if (reason) errors.push(reason)
+    }
+    if (sppResult.status === 'rejected') {
+      const reason = sppResult.reason instanceof Error ? sppResult.reason.message : String(sppResult.reason ?? '')
+      if (/bluetooth is disabled/i.test(reason)) {
+        bluetoothDisabled = true
+      } else if (reason) {
+        errors.push(reason)
+      }
+    }
+    return {
+      ports: [
+        ...usb.devices.map((device) => ({
+          path: device.path,
+          kind: 'usb' as const,
+          manufacturer: device.manufacturer || null,
+          product: device.name || null,
+          serialNumber: null,
+          vid: device.vid ?? null,
+          pid: device.pid ?? null,
+        })),
+        ...spp.devices.map((device) => ({
+          path: device.address,
+          kind: 'bluetooth' as const,
+          manufacturer: null,
+          product: device.name || null,
+          serialNumber: null,
+          vid: null,
+          pid: null,
+          paired: true,
+        })),
+      ],
+      bluetoothDisabled,
+      error: errors.join('; '),
+    }
   }
-  return invoke<SerialPortInfo[]>('list_serial_ports')
+  const ports = await invoke<SerialPortInfo[]>('list_serial_ports')
+  return { ports, bluetoothDisabled: false, error: '' }
+}
+
+export async function listSerialPorts(): Promise<SerialPortInfo[]> {
+  return listSerialPortsDetailed().then((r) => r.ports)
 }
 
 export interface SppScanDevice {

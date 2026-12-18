@@ -14,6 +14,7 @@ Default permissions for the Android transport bridge
 - `allow-close`
 - `allow-register-listener`
 - `allow-remove-listener`
+- `allow-set-keep-screen-on`
 
 ## Permission Table
 
@@ -228,6 +229,32 @@ Enables the scan_spp command without any pre-configured scope.
 <td>
 
 Denies the scan_spp command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`transport:allow-set-keep-screen-on`
+
+</td>
+<td>
+
+Enables the set_keep_screen_on command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`transport:deny-set-keep-screen-on`
+
+</td>
+<td>
+
+Denies the set_keep_screen_on command without any pre-configured scope.
 
 </td>
 </tr>

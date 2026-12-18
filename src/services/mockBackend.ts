@@ -82,6 +82,98 @@ mockFiles.set('hf_mf_1k_dump.json', {
   ),
   modified: now - 60 * 40,
 })
+mockFiles.set('hf-mf-A1B2C3D4-dump.json', {
+  bytes: textFile(
+    JSON.stringify(
+      (() => {
+        const sectorKeyPairs = [
+          { KeyA: 'FFFFFFFFFFFF', KeyB: 'FFFFFFFFFFFF' },
+          { KeyA: 'A0A1A2A3A4A5', KeyB: 'B0B1B2B3B4B5' },
+          { KeyA: 'D3F7D3F7D3F7', KeyB: 'D3F7D3F7D3F7' },
+          { KeyA: '000000000000', KeyB: 'FFFFFFFFFFFF' },
+        ]
+        const blocks: Record<string, string> = {}
+        const SectorKeys: Record<string, unknown> = {}
+        for (let sector = 0; sector < 16; sector++) {
+          const keys = sectorKeyPairs[sector % sectorKeyPairs.length]
+          for (let b = 0; b < 4; b++) {
+            const abs = sector * 4 + b
+            if (abs === 0) {
+              blocks[String(abs)] = 'A1B2C3D4F508040001778899AABBCCDD'
+            } else if (b === 3) {
+              blocks[String(abs)] = `${keys.KeyA}FF078069${keys.KeyB}`
+            } else {
+              const tag = abs.toString(16).padStart(2, '0').toUpperCase()
+              blocks[String(abs)] = `${tag}0000000000000000000000000000${tag}`
+            }
+          }
+          SectorKeys[String(sector)] = {
+            KeyA: keys.KeyA,
+            KeyB: keys.KeyB,
+            AccessConditions: 'FF078069',
+            AccessConditionsText: {
+              block0: 'read AB; write AB; increment AB; decrement transfer restore AB',
+              block1: 'read AB; write AB; increment AB; decrement transfer restore AB',
+              block2: 'read AB; write AB; increment AB; decrement transfer restore AB',
+              block3: 'read A by A; write A by A; read/write B by A; write AC by A',
+              UserData: '69',
+            },
+          }
+        }
+        return {
+          Created: 'proxmark3',
+          FileType: 'mfc v2',
+          Card: {
+            UID: 'A1B2C3D4',
+            ATQA: '0004',
+            SAK: '08',
+          },
+          blocks,
+          SectorKeys,
+        }
+      })(),
+      null,
+      2,
+    ),
+  ),
+  modified: now - 60 * 35,
+})
+mockFiles.set('hf-calypso-01234567-dump.json', {
+  bytes: textFile(
+    JSON.stringify(
+      {
+        Created: 'proxmark3',
+        FileType: 'calypso',
+        Card: {
+          UID: '0123456789ABCDEF',
+          ATS: '7877B1024A43595000',
+          Application: '1TIC.ICA',
+          NetworkId: '250902',
+        },
+        ICC: {
+          SerialNumber: '0123456789ABCDEF',
+          IssuerId: '0025',
+        },
+        Environment: {
+          CountryId: '250',
+          NetworkId: '902',
+          EndDate: '2029-12-31',
+          HolderProfile: 'Standard',
+        },
+        Events: [
+          { index: 1, timestamp: '2026-10-28T08:42:00Z', type: 'Validation', location: 'Central Station' },
+          { index: 2, timestamp: '2026-10-27T18:15:00Z', type: 'Validation', location: 'North Gate' },
+        ],
+        Contracts: [
+          { index: 1, tariff: 'Monthly Pass', validFrom: '2026-10-01', validTo: '2026-10-31', status: 'Active' },
+        ],
+      },
+      null,
+      2,
+    ),
+  ),
+  modified: now - 60 * 30,
+})
 mockFiles.set('hf_14a_trace-20261028-2214.log', {
   bytes: textFile(
     [
@@ -161,6 +253,7 @@ function childrenOf(path: string): FileEntry[] {
     if (!filePath.startsWith(prefix)) continue
     const remainder = filePath.slice(prefix.length)
     if (remainder.includes('/')) continue
+    if (remainder === '.pm3-resources.json' || remainder === '.pm3-cards.json') continue
     result.set(remainder, entry(filePath, false))
   }
   return [...result.values()]
@@ -280,6 +373,26 @@ export async function mockCreateFolder(parent: string, name: string): Promise<st
   if (mockDirs.has(destination) || mockFiles.has(destination)) throw new Error('A file or folder with this name already exists')
   mockDirs.add(destination)
   return destination
+}
+
+export async function mockWriteWorkspaceText(path: string, content: string): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, 100))
+  const normalized = path.replace(/\\/g, '/').replace(/^\/+/, '')
+  if (!normalized || normalized.includes('..') || normalized.includes(':')) {
+    throw new Error('Invalid workspace path')
+  }
+  const parts = normalized.split('/')
+  if (parts.length > 1) {
+    let current = ''
+    for (let i = 0; i < parts.length - 1; i++) {
+      current = current ? `${current}/${parts[i]}` : parts[i]
+      mockDirs.add(current)
+    }
+  }
+  mockFiles.set(normalized, {
+    bytes: textFile(content),
+    modified: Math.floor(Date.now() / 1000),
+  })
 }
 
 export async function mockRevealPath(_path: string) {

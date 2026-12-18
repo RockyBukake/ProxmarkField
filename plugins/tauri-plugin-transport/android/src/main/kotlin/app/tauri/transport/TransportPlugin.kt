@@ -25,6 +25,7 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Base64
 import android.util.Log
+import android.view.WindowManager
 import androidx.core.content.FileProvider
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
@@ -67,6 +68,11 @@ class OpenSppArgs {
 @InvokeArg
 class WriteArgs {
     lateinit var data: String
+}
+
+@InvokeArg
+class KeepScreenOnArgs {
+    var enable: Boolean = false
 }
 
 @TauriPlugin
@@ -288,7 +294,9 @@ class TransportPlugin(private val activity: Activity) : Plugin(activity) {
         }.also { it.start() }
     }
 
-    private fun isLikelySpp(device: android.bluetooth.BluetoothDevice): Boolean {
+    private fun isLikelySpp(device: BluetoothDevice): Boolean {
+        val isBleOnly = runCatching { device.type == BluetoothDevice.DEVICE_TYPE_LE }.getOrDefault(false)
+        if (isBleOnly) return false
         val major = device.bluetoothClass?.majorDeviceClass ?: return true
         return major != BluetoothClass.Device.Major.AUDIO_VIDEO &&
             major != BluetoothClass.Device.Major.PERIPHERAL &&
@@ -534,6 +542,27 @@ class TransportPlugin(private val activity: Activity) : Plugin(activity) {
     fun close(invoke: Invoke) {
         closeAll()
         invoke.resolve()
+    }
+
+    @Command
+    fun setKeepScreenOn(invoke: Invoke) {
+        try {
+            val args = invoke.parseArgs(KeepScreenOnArgs::class.java)
+            activity.runOnUiThread {
+                try {
+                    if (args.enable) {
+                        activity.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    } else {
+                        activity.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    }
+                    invoke.resolve()
+                } catch (error: Exception) {
+                    invoke.reject(error.message ?: "Failed to update keep screen on flag")
+                }
+            }
+        } catch (error: Exception) {
+            invoke.reject(error.message ?: "Failed to update keep screen on flag")
+        }
     }
 
     private fun emitData(buffer: ByteArray, length: Int) {

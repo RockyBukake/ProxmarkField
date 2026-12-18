@@ -9,6 +9,7 @@ const COMMANDS: &[&str] = &[
     "close",
     "register_listener",
     "remove_listener",
+    "set_keep_screen_on",
 ];
 
 fn main() {

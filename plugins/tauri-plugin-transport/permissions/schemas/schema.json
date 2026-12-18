@@ -391,6 +391,18 @@
           "markdownDescription": "Denies the scan_spp command without any pre-configured scope."
         },
         {
+          "description": "Enables the set_keep_screen_on command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-set-keep-screen-on",
+          "markdownDescription": "Enables the set_keep_screen_on command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the set_keep_screen_on command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-set-keep-screen-on",
+          "markdownDescription": "Denies the set_keep_screen_on command without any pre-configured scope."
+        },
+        {
           "description": "Enables the share_file command without any pre-configured scope.",
           "type": "string",
           "const": "allow-share-file",
@@ -415,10 +427,10 @@
           "markdownDescription": "Denies the write command without any pre-configured scope."
         },
         {
-          "description": "Default permissions for the Android transport bridge\n#### This default permission set includes:\n\n- `allow-list-usb`\n- `allow-open-usb`\n- `allow-list-spp`\n- `allow-open-spp`\n- `allow-scan-spp`\n- `allow-share-file`\n- `allow-write`\n- `allow-close`\n- `allow-register-listener`\n- `allow-remove-listener`",
+          "description": "Default permissions for the Android transport bridge\n#### This default permission set includes:\n\n- `allow-list-usb`\n- `allow-open-usb`\n- `allow-list-spp`\n- `allow-open-spp`\n- `allow-scan-spp`\n- `allow-share-file`\n- `allow-write`\n- `allow-close`\n- `allow-register-listener`\n- `allow-remove-listener`\n- `allow-set-keep-screen-on`",
           "type": "string",
           "const": "default",
-          "markdownDescription": "Default permissions for the Android transport bridge\n#### This default permission set includes:\n\n- `allow-list-usb`\n- `allow-open-usb`\n- `allow-list-spp`\n- `allow-open-spp`\n- `allow-scan-spp`\n- `allow-share-file`\n- `allow-write`\n- `allow-close`\n- `allow-register-listener`\n- `allow-remove-listener`"
+          "markdownDescription": "Default permissions for the Android transport bridge\n#### This default permission set includes:\n\n- `allow-list-usb`\n- `allow-open-usb`\n- `allow-list-spp`\n- `allow-open-spp`\n- `allow-scan-spp`\n- `allow-share-file`\n- `allow-write`\n- `allow-close`\n- `allow-register-listener`\n- `allow-remove-listener`\n- `allow-set-keep-screen-on`"
         }
       ]
     }

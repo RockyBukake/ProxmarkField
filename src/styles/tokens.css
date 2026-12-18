@@ -15,6 +15,7 @@
   --header-height: 56px;
   --tabbar-height: 58px;
   --content-max: 1180px;
+  --touch-min: 44px;
 
   --ease-out: cubic-bezier(0.2, 0, 0, 1);
   --transition: 140ms var(--ease-out);
@@ -22,6 +23,9 @@
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.24);
   --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.32);
   --shadow-lg: 0 16px 44px rgba(0, 0, 0, 0.44);
+
+  --scrollbar-thumb: rgba(255, 255, 255, 0.1);
+  --scrollbar-thumb-hover: rgba(255, 255, 255, 0.18);
 
   color-scheme: dark;
 }
@@ -172,4 +176,49 @@
   --warning-dim: rgba(208, 160, 82, 0.12);
   --success: #5aab84;
 
+}
+
+/* High-contrast outdoor light theme. */
+[data-theme='daylight'] {
+  color-scheme: light;
+
+  --bg: #f4f6f8;
+  --bg-deep: #ffffff;
+  --bg-raised: #ffffff;
+  --panel: #ffffff;
+  --panel-solid: #ffffff;
+  --panel-strong: #eaeef3;
+  --panel-hover: #e1e6ed;
+  --panel-inset: #f0f3f6;
+
+  --border: #d0d7de;
+  --border-strong: #aeb8c4;
+  --border-accent: rgba(29, 95, 214, 0.45);
+
+  --text: #0f1419;
+  --text-soft: #2c3540;
+  --muted: #525d6b;
+  --faint: #6e7785;
+
+  --accent: #1d5fd6;
+  --accent-strong: #154bb0;
+  --accent-solid: #1d5fd6;
+  --accent-solid-hover: #154bb0;
+  --accent-dim: rgba(29, 95, 214, 0.12);
+  --accent-faint: rgba(29, 95, 214, 0.06);
+  --accent-contrast: #ffffff;
+  --secondary: #0f766e;
+  --secondary-dim: rgba(15, 118, 110, 0.12);
+  --danger: #c62828;
+  --danger-dim: rgba(198, 40, 40, 0.1);
+  --warning: #b45309;
+  --warning-dim: rgba(180, 83, 9, 0.12);
+  --success: #15803d;
+
+  --shadow-sm: 0 1px 2px rgba(15, 20, 25, 0.08);
+  --shadow-md: 0 8px 24px rgba(15, 20, 25, 0.12);
+  --shadow-lg: 0 16px 44px rgba(15, 20, 25, 0.18);
+
+  --scrollbar-thumb: rgba(15, 20, 25, 0.18);
+  --scrollbar-thumb-hover: rgba(15, 20, 25, 0.32);
 }

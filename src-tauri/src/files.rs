@@ -14,6 +14,7 @@ use crate::state::AppState;
 const TEXT_LIMIT: usize = 1024 * 1024;
 const HEX_LIMIT: usize = 512 * 1024;
 const INTERNAL_MARKER: &str = ".pm3-resources.json";
+const CARDS_INDEX_FILE: &str = ".pm3-cards.json";
 const RESOURCE_DIRS: &[&str] = &[
     "cmdscripts",
     "dictionaries",
@@ -188,7 +189,7 @@ fn read_entries(root: &Path, relative: &str) -> Result<ListDirResult, String> {
             continue;
         }
         let name = item.file_name().to_string_lossy().to_string();
-        if name == INTERNAL_MARKER {
+        if name == INTERNAL_MARKER || name == CARDS_INDEX_FILE {
             continue;
         }
         let metadata = match item.metadata() {
@@ -579,6 +580,24 @@ fn add_zip_dir(
     Ok(())
 }
 
+fn resolve_zip_output_path(
+    cache: &Path,
+    destination: Option<String>,
+    name: &str,
+) -> Result<PathBuf, String> {
+    fs::create_dir_all(cache)
+        .map_err(|error| format!("Could not create cache directory: {error}"))?;
+    if let Some(directory) = destination.filter(|value| !value.trim().is_empty()) {
+        let directory = PathBuf::from(directory);
+        if !directory.is_dir() {
+            return Err("The selected export directory does not exist.".to_string());
+        }
+        Ok(directory.join(name))
+    } else {
+        Ok(cache.join(name))
+    }
+}
+
 #[tauri::command]
 pub async fn export_workspace_zip(
     app: tauri::AppHandle,
@@ -589,22 +608,12 @@ pub async fn export_workspace_zip(
     let cache = state.home.join("cache");
     let app = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        fs::create_dir_all(&cache)
-            .map_err(|error| format!("Could not create cache directory: {error}"))?;
         let stamp = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|value| value.as_secs())
             .unwrap_or(0);
         let name = format!("proxmark-studio-workspace-{stamp}.zip");
-        let output_path = if let Some(directory) = destination.filter(|value| !value.trim().is_empty()) {
-            let directory = PathBuf::from(directory);
-            if !directory.is_dir() {
-                return Err("The selected export directory does not exist.".to_string());
-            }
-            directory.join(&name)
-        } else {
-            cache.join(&name)
-        };
+        let output_path = resolve_zip_output_path(&cache, destination, &name)?;
         let file = File::create(&output_path)
             .map_err(|error| format!("Could not create {}: {error}", output_path.display()))?;
         let mut zip = ZipWriter::new(file);
@@ -629,6 +638,99 @@ pub async fn export_workspace_zip(
             name,
             size,
         })
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub async fn export_files_zip(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    paths: Vec<String>,
+    archive_name: String,
+    destination: Option<String>,
+) -> Result<ExportResult, String> {
+    let root = state.pm3_dir.clone();
+    let cache = state.home.join("cache");
+    let app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let safe_archive = validate_name(&archive_name)?;
+        let name = if safe_archive.to_ascii_lowercase().ends_with(".zip") {
+            safe_archive
+        } else {
+            format!("{safe_archive}.zip")
+        };
+
+        let canon_root = canonical_root(&root)?;
+        let mut seen = std::collections::HashSet::new();
+        let mut resolved_files = Vec::new();
+        for rel in paths {
+            // Reject invalid or escaping paths before checking existence.
+            let _ = safe_path(&root, &rel)?;
+            if let Ok(resolved) = safe_existing_path(&root, &rel) {
+                if resolved.is_file() {
+                    let relative = relative_string(&canon_root, &resolved);
+                    if !relative.is_empty() && seen.insert(relative.clone()) {
+                        resolved_files.push((resolved, relative));
+                    }
+                }
+            }
+        }
+        if resolved_files.is_empty() {
+            return Err("No existing files found to export.".to_string());
+        }
+
+        let output_path = resolve_zip_output_path(&cache, destination, &name)?;
+        let file = File::create(&output_path)
+            .map_err(|error| format!("Could not create {}: {error}", output_path.display()))?;
+        let mut zip = ZipWriter::new(file);
+        let options = SimpleFileOptions::default()
+            .compression_method(CompressionMethod::Deflated)
+            .unix_permissions(0o644);
+        let total = resolved_files.len();
+        let _ = app.emit(
+            "zip-progress",
+            serde_json::json!({ "done": 0, "total": total, "file": "" }),
+        );
+        let mut done = 0usize;
+        for (path, relative) in resolved_files {
+            let _ = app.emit(
+                "zip-progress",
+                serde_json::json!({ "done": done, "total": total, "file": relative }),
+            );
+            zip.start_file(relative, options)
+                .map_err(|error| error.to_string())?;
+            let mut input = File::open(&path)
+                .map_err(|error| format!("Could not open {}: {error}", path.display()))?;
+            std::io::copy(&mut input, &mut zip).map_err(|error| error.to_string())?;
+            done += 1;
+        }
+        let file = zip.finish().map_err(|error| error.to_string())?;
+        let size = file.metadata().map(|metadata| metadata.len()).unwrap_or(0);
+        let _ = app.emit(
+            "zip-progress",
+            serde_json::json!({ "done": done, "total": total, "file": "" }),
+        );
+        Ok(ExportResult {
+            path: output_path.to_string_lossy().to_string(),
+            name,
+            size,
+        })
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub async fn write_workspace_text(
+    state: State<'_, AppState>,
+    path: String,
+    content: String,
+) -> Result<(), String> {
+    let root = state.pm3_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        write_workspace_file(&root, &path, content.as_bytes())
     })
     .await
     .map_err(|error| error.to_string())?
