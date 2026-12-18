@@ -141,13 +141,18 @@ pub fn safe_existing_path(root: &Path, relative: &str) -> Result<PathBuf, String
 fn safe_destination(root: &Path, relative: &str) -> Result<PathBuf, String> {
     let candidate = safe_path(root, relative)?;
     let canon_root = canonical_root(root)?;
-    let parent = candidate
+    let mut ancestor = candidate
         .parent()
         .ok_or_else(|| "Destination has no parent directory.".to_string())?;
-    let canon_parent = parent
+    while !ancestor.exists() {
+        ancestor = ancestor
+            .parent()
+            .ok_or_else(|| "Destination has no existing ancestor directory.".to_string())?;
+    }
+    let canon_ancestor = ancestor
         .canonicalize()
-        .map_err(|error| format!("{}: {error}", parent.display()))?;
-    if !canon_parent.starts_with(&canon_root) {
+        .map_err(|error| format!("{}: {error}", ancestor.display()))?;
+    if !canon_ancestor.starts_with(&canon_root) {
         return Err("Destination escapes the Proxmark workspace.".to_string());
     }
     Ok(candidate)
@@ -761,6 +766,11 @@ pub fn write_workspace_file(root: &Path, relative: &str, bytes: &[u8]) -> Result
     if let Some(parent) = destination.parent() {
         fs::create_dir_all(parent)
             .map_err(|error| format!("Could not create {}: {error}", parent.display()))?;
+    }
+    if let Ok(meta) = fs::symlink_metadata(&destination) {
+        if meta.file_type().is_symlink() {
+            return Err("Refusing to write through a symbolic link.".to_string());
+        }
     }
     let mut file = File::create(&destination)
         .map_err(|error| format!("Could not write {}: {error}", destination.display()))?;

@@ -995,9 +995,9 @@ svg {
   }
 
   .btn--sm {
-    min-height: 36px;
-    padding: 0 11px;
-    font-size: 12.5px;
+    min-height: var(--touch-min);
+    padding: 0 12px;
+    font-size: 13px;
   }
 
   .icon-btn {
@@ -1012,7 +1012,7 @@ svg {
   }
 
   .segmented__item {
-    min-height: 36px;
+    min-height: var(--touch-min);
     padding: 0 12px;
     font-size: 13px;
   }

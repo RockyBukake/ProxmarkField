@@ -56,7 +56,7 @@ const modeLabel = computed(() => {
   gap: 8px;
   flex: 1;
   min-width: 0;
-  min-height: 36px;
+  min-height: 44px;
   color: var(--text);
   text-align: left;
   font-size: 12.5px;

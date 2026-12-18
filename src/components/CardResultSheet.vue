@@ -337,13 +337,21 @@ function triggerClone() {
   emit('clone', { ...currentSummary.value })
 }
 
+function resolveWorkspacePath(filePath: string): string {
+  if (/^(?:[A-Za-z]:[\\/]|\/)/.test(filePath)) return filePath
+  const root = platform.paths.pm3Dir
+  if (!root) return filePath
+  const separator = root.includes('\\') ? '\\' : '/'
+  return `${root.replace(/[\\/]+$/, '')}${separator}${filePath.split('/').join(separator)}`
+}
+
 async function shareDump() {
   const file = currentSummary.value?.dumpFile
   if (!file) return
   try {
     const name = basename(file)
     const mime = name.toLowerCase().endsWith('.json') ? 'application/json' : 'application/octet-stream'
-    await shareFile(file, mime, name)
+    await shareFile(resolveWorkspacePath(file), mime, name)
     toast.success(settings.t('toast.shareOpened'))
   } catch (err) {
     toast.error(settings.t('toast.error'), errorMessage(err))

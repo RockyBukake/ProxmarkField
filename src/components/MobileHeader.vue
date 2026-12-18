@@ -107,7 +107,7 @@ function openTerminal() {
   gap: 7px;
   min-width: 0;
   max-width: calc(100% - 60px);
-  min-height: 40px;
+  min-height: 44px;
   padding: 0 10px 0 8px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--border);

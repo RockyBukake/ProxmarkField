@@ -35,8 +35,8 @@ const isTerminal = computed(() => route.name === 'terminal')
     <Sidebar v-if="!isMobile && !isTerminal" />
     <div class="shell__main">
       <MobileHeader v-if="isMobile && !isTerminal" />
-      <ActiveRfBanner v-if="!isTerminal" />
       <main class="shell__content">
+        <ActiveRfBanner v-if="!isTerminal" />
         <RouterView v-slot="{ Component }">
           <KeepAlive :include="['TerminalView']">
             <component :is="Component" />

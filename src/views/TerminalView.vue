@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onActivated, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onActivated, onDeactivated, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
@@ -632,6 +632,10 @@ onActivated(() => {
   })
 })
 
+onDeactivated(() => {
+  removeViewportWatcher()
+})
+
 onMounted(async () => {
   document.addEventListener('fullscreenchange', onFullscreenChange)
   installViewportWatcher()
@@ -1098,14 +1102,19 @@ onUnmounted(() => {
     display: none;
   }
 
+  .terminal-back {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
   .terminal-toolbar__key {
-    min-width: 38px;
-    height: 38px;
+    min-width: 44px;
+    height: 44px;
     font-size: 12px;
   }
 
   .terminal-toolbar__font {
-    min-width: 34px;
+    min-width: 44px;
   }
 
   .terminal-host :deep(.xterm) {

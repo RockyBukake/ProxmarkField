@@ -506,15 +506,22 @@ async function runExport(wipeAfter: boolean) {
 
 .cards-search__clear {
   position: absolute;
-  right: 6px;
+  right: 4px;
   top: 50%;
   transform: translateY(-50%);
   display: grid;
   place-items: center;
-  width: 32px;
-  height: 32px;
+  min-width: 36px;
+  min-height: 36px;
   border-radius: var(--radius-sm);
   color: var(--muted);
+}
+
+@media (max-width: 860px) {
+  .cards-search__clear {
+    min-width: 44px;
+    min-height: 44px;
+  }
 }
 
 .cards-search__clear:hover {

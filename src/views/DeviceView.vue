@@ -1097,6 +1097,17 @@ onUnmounted(() => {
 
 .error-banner__close {
   color: var(--danger);
+  min-width: 32px;
+  min-height: 32px;
+  display: grid;
+  place-items: center;
+}
+
+@media (max-width: 860px) {
+  .error-banner__close {
+    min-width: 44px;
+    min-height: 44px;
+  }
 }
 
 /* ---------------------------------------------------------------- HUD */
