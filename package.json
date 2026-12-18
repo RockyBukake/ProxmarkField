@@ -1,22 +1,23 @@
 {
-  "name": "proxmark-studio",
+  "name": "proxmark-field",
   "private": true,
   "version": "0.0.1-local",
   "type": "module",
-  "description": "A cross-platform Proxmark3 workbench built with Tauri 2 and Vue 3",
+  "description": "A mobile-first Proxmark5/Proxmark3 field workbench built with Tauri 2 and Vue 3",
   "license": "GPL-3.0-or-later",
   "repository": {
     "type": "git",
-    "url": "https://github.com/RfidResearchGroup/ProxmarkStudio.git"
+    "url": "https://github.com/RockyBukake/ProxmarkField.git"
   },
-  "homepage": "https://github.com/RfidResearchGroup/ProxmarkStudio#readme",
+  "homepage": "https://github.com/RockyBukake/ProxmarkField#readme",
   "bugs": {
-    "url": "https://github.com/RfidResearchGroup/ProxmarkStudio/issues"
+    "url": "https://github.com/RockyBukake/ProxmarkField/issues"
   },
   "scripts": {
     "dev": "vite",
     "build": "vue-tsc --noEmit && vite build",
     "preview": "vite preview",
+    "test": "vitest run",
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
     "tauri:build": "tauri build --no-bundle",
@@ -41,6 +42,7 @@
     "@vitejs/plugin-vue": "^5.2.1",
     "typescript": "~5.7.2",
     "vite": "^6.0.7",
+    "vitest": "^5.1.2",
     "vue-tsc": "^2.2.0"
   }
 }

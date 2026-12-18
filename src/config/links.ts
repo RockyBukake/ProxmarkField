@@ -1,4 +1,4 @@
-export const APP_REPOSITORY = 'https://github.com/RfidResearchGroup/ProxmarkStudio'
+export const APP_REPOSITORY = 'https://github.com/RockyBukake/ProxmarkField'
 export const APP_DOCUMENTATION = `${APP_REPOSITORY}#readme`
 export const APP_ISSUES = `${APP_REPOSITORY}/issues`
 export const APP_LICENSE = `${APP_REPOSITORY}/blob/main/LICENSE`

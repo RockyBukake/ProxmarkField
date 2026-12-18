@@ -21,10 +21,10 @@ android {
     if (!ndkHome.isNullOrBlank()) {
         ndkPath = ndkHome
     }
-    namespace = "com.rfidresearchgroup.proxmarkstudio"
+    namespace = "com.rockybukake.proxmarkfield"
     defaultConfig {
         manifestPlaceholders["usesCleartextTraffic"] = "false"
-        applicationId = "com.rfidresearchgroup.proxmarkstudio"
+        applicationId = "com.rockybukake.proxmarkfield"
         minSdk = 26
         // Google Play requires new apps and app updates to target Android 16
         // (API 36) or higher since 2026-08-31; a lower target is rejected on

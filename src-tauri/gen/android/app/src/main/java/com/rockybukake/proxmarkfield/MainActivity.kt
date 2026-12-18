@@ -1,4 +1,4 @@
-package com.rfidresearchgroup.proxmarkstudio
+package com.rockybukake.proxmarkfield
 
 import android.graphics.Color
 import android.os.Bundle
@@ -53,6 +53,5 @@ class MainActivity : TauriActivity() {
       navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
     )
     super.onCreate(savedInstanceState)
-
   }
 }
