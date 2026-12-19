@@ -1,0 +1,1 @@
+-keep class com.rockybukake.proxmarkfield.core.nativebridge.** { *; }

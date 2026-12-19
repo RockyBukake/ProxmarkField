@@ -1,14 +1,20 @@
-node_modules/
-dist/
-.vite/
-src-tauri/target/
-src-tauri/gen/*
-!src-tauri/gen/android/
-src-tauri/.proxmark3/
-src-tauri/cache/
+# Gradle / Android build outputs
+.gradle/
+build/
+**/build/
+*.apk
+*.aab
+*.ap_
+local.properties
+.idea/
+.cxx/
+*.iml
+
+# Native binaries built via scripts/build-pm3-native.sh & downloaded PM3 plugin archive
+app/src/main/jniLibs/
 _temp/
+
+# OS / editors
 .DS_Store
-*.log
-.env
-.env.*
-!.env.example
+*.swp
+*.swo
